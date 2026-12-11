@@ -74,8 +74,7 @@ describe("minimap", () => {
     minimapElement = findMinimapElement();
     minimap = minimapElement.getModel();
 
-    // In spec mode `drawLines` is a plain function only used as a spy target.
-    spyOn(minimapElement, "drawLines");
+    spyOn(minimapElement, "drawLines").and.callThrough();
   });
 
   describe("activation", () => {
@@ -176,6 +175,69 @@ describe("minimap", () => {
   });
 
   describe("rendering", () => {
+    function expectFreshPixels() {
+      const { canvas } = minimapElement.tokensLayer;
+      // Repeated readback can switch Chromium's rendering backend and change
+      // antialiasing between the two draws. Read a copy instead.
+      const copy = document.createElement("canvas");
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      const context = copy.getContext("2d", { willReadFrequently: true });
+      context.globalCompositeOperation = "copy";
+      const pixels = () => {
+        context.drawImage(canvas, 0, 0);
+        return context.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const partial = pixels();
+      minimapElement.forceUpdateNow();
+      const fresh = pixels();
+      const mismatch = partial.findIndex((value, i) => value !== fresh[i]);
+      expect(mismatch)
+        .withContext(
+          `Canvas ${canvas.width} × ${canvas.height}, expected ${fresh[mismatch]}, got ${partial[mismatch]}`,
+        )
+        .toBe(-1);
+    }
+
+    it("reads editor geometry once per frame, including at the scroll origin", async () => {
+      await settle();
+      editorElement.setScrollTop(0);
+      const position = spyOn(minimap, "getScrollTop").and.callThrough();
+      const editorPosition = spyOn(minimap.adapter, "computeScrollTop").and.callThrough();
+      const count = spyOn(editor, "getScreenLineCount").and.callThrough();
+      const ratio = spyOn(minimap, "getDevicePixelRatio").and.callThrough();
+      minimapElement.forceUpdateNow();
+      for (const read of [position, editorPosition, count, ratio]) {
+        expect(read).toHaveBeenCalledTimes(1);
+      }
+      const top = minimapElement.visibleArea.style.top;
+      editorElement.setScrollTop(40);
+      minimapElement.update();
+      expect(minimapElement.visibleArea.style.top).not.toBe(top);
+      expect(position).toHaveBeenCalledTimes(2);
+      expect(editorPosition).toHaveBeenCalledTimes(2);
+    });
+
+    it("replaces transparent rows in the existing backing store when the token limit changes", async () => {
+      editor.setText("null\n");
+      await settle();
+      spyOn(editor, "getInvisibles").and.returnValue({});
+      const layer = minimapElement.tokensLayer;
+      const reset = spyOn(layer, "resetOffscreenSize").and.callThrough();
+      const alpha = () => layer.offscreenContext.getImageData(0, 0, 1, 1).data[3];
+      minimapElement.forceUpdateNow();
+      expect(alpha()).toBeGreaterThan(0);
+      const tokens = spyOn(editor, "tokensForScreenRow").and.callThrough();
+      lumine.config.set("minimap.maxTokensInOneLine", 0);
+      minimapElement.update();
+      expect(alpha()).toBe(0);
+      expect(tokens).not.toHaveBeenCalled();
+      lumine.config.unset("minimap.maxTokensInOneLine");
+      minimapElement.update();
+      expect(alpha()).toBeGreaterThan(0);
+      expect(reset).not.toHaveBeenCalled();
+    });
+
     it("normalizes screen change batches and ignores offscreen color updates", async () => {
       editor.setText("line\n".repeat(2000));
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
@@ -206,12 +268,124 @@ describe("minimap", () => {
         minimapElement.updateCanvas();
         expect(minimapElement.drawLines).toHaveBeenCalledTimes(1);
         const rows = editor.tokensForScreenRow.calls.allArgs().map((args) => args[0]);
-        expect(rows).toContain(5);
-        expect(rows).not.toContain(0);
-        expect(rows).not.toContain(1800);
+        expect(rows).toEqual([5, 6]);
+
+        // Fractional pixels bypass the tile cache, exposing redundant gap reads.
+        spyOn(minimap, "getDevicePixelRatio").and.returnValue(1.5);
+        minimapElement.updateCanvasesSize(minimapElement.width);
+        minimapElement.forceUpdateNow();
+        editor.tokensForScreenRow.calls.reset();
+        emit(5, 6);
+        emit(8, 8);
+        minimap.flushChanges();
+        minimapElement.updateCanvas();
+        expect(editor.tokensForScreenRow.calls.allArgs().map(([row]) => row)).toEqual([5, 6, 8]);
+        expectFreshPixels();
       } finally {
         subscription.dispose();
       }
+    });
+
+    it("matches a fresh draw after a batch shifts rows in both directions", async () => {
+      editor.setText(Array.from({ length: 60 }, (_, row) => "x".repeat(row + 1)).join("\n"));
+      await settle();
+      minimap.flushChanges();
+      minimapElement.forceUpdateNow();
+      editor.setTextInBufferRange(
+        [
+          [4, 0],
+          [4, 0],
+        ],
+        "new\nnew\n",
+      );
+      editor.setTextInBufferRange(
+        [
+          [12, 0],
+          [15, 0],
+        ],
+        "",
+      );
+      editor.setTextInBufferRange(
+        [
+          [2, 0],
+          [2, 1],
+        ],
+        "more",
+      );
+      minimap.flushChanges();
+      minimapElement.update();
+      expectFreshPixels();
+    });
+
+    it("applies deferred edits once when a fresh draw precedes the redraw timer", async () => {
+      await settle();
+      lumine.config.set("minimap.redrawDelay", 300);
+      minimapElement.forceUpdateNow();
+      editor.setTextInBufferRange(
+        [
+          [0, 0],
+          [0, 0],
+        ],
+        "new\n",
+      );
+      expect(minimap.pendingChangeEvents.length).toBeGreaterThan(0);
+      minimapElement.forceUpdateNow();
+      expect(minimap.pendingChangeEvents.length).toBe(0);
+      minimapElement.drawLines.calls.reset();
+      minimap.flushChanges();
+      minimapElement.update();
+      expect(minimapElement.drawLines).not.toHaveBeenCalled();
+      expectFreshPixels();
+    });
+
+    it("keeps the raster aligned after scrolling or shifting rows by half a device pixel", async () => {
+      editor.setText("text\n".repeat(1000));
+      await settle();
+      spyOn(minimap, "getDevicePixelRatio").and.returnValue(1.5);
+      const scroll = spyOn(minimap, "getScrollTop").and.returnValue(0);
+      minimapElement.updateCanvasesSize(minimapElement.width);
+      minimapElement.forceUpdateNow();
+      scroll.and.returnValue(minimap.getLineHeight());
+      minimapElement.update();
+      expectFreshPixels();
+      editor.setTextInBufferRange(
+        [
+          [4, 0],
+          [4, 0],
+        ],
+        "extra\n",
+      );
+      minimap.flushChanges();
+      minimapElement.update();
+      expectFreshPixels();
+    });
+
+    it("restores the bottom row when a scroll exposes its clipped pixels", async () => {
+      editor.setText("text\n".repeat(1000));
+      await settle();
+      spyOn(minimap, "getDevicePixelRatio").and.returnValue(1);
+      spyOn(minimap, "getScreenHeight").and.returnValue(301);
+      const scroll = spyOn(minimap, "getScrollTop").and.returnValue(2.5);
+      minimapElement.setCanvasesSize(120, 304);
+      minimapElement.forceUpdateNow();
+      scroll.and.returnValue(5.5);
+      minimapElement.update();
+      expectFreshPixels();
+    });
+
+    it("clamps independent scrolling when edits shorten the document below the editor", async () => {
+      editor.setText("text\n".repeat(1000));
+      await settle();
+      lumine.config.set("minimap.independentMinimapScroll", true);
+      minimap.setScrollTop(1500);
+      minimapElement.update();
+      expect(minimapElement.offscreenFirstRow).toBeGreaterThan(0);
+      editor.setText("text\n".repeat(10));
+      minimap.flushChanges();
+      minimapElement.update();
+      expect(minimap.getScrollTop()).toBe(0);
+      expect(minimapElement.offscreenFirstRow).toBe(0);
+      expectFreshPixels();
     });
 
     it("is visible and sized within the editor", async () => {
@@ -420,6 +594,7 @@ describe("minimap", () => {
         return result;
       });
       const ratio = spyOn(minimap, "getDevicePixelRatio").and.returnValue(1);
+      const highlighting = spyOn(editor, "requestHighlightingForScreenRows").and.callThrough();
       for (const scale of [1, 1.5]) {
         ratio.and.returnValue(scale);
         minimapElement.updateCanvasesSize(minimapElement.width);
@@ -429,6 +604,12 @@ describe("minimap", () => {
         expect(tokens.calls.mostRecent().args[1].maxColumns).toBe(
           Math.ceil(width / (minimap.getCharWidth() * scale)) + 1,
         );
+        expect(highlighting.calls.mostRecent().args).toEqual([
+          minimapElement,
+          minimapElement.offscreenFirstRow,
+          minimapElement.offscreenLastRow,
+          { maxColumns: tokens.calls.mostRecent().args[1].maxColumns },
+        ]);
         tokens.calls.reset();
       }
     });
