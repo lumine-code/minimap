@@ -20,6 +20,19 @@ describe("minimap in editor windows", () => {
     await conditionPromise(() => !!editor.getElement().querySelector("lumine-text-editor-minimap"));
     const view = editor.getElement().querySelector("lumine-text-editor-minimap");
     const model = view.getModel();
+    await conditionPromise(() => !view.paintFrame.pending && !model.flushFrame.pending);
+    const staleFrames = [];
+    const oldFrame = spyOn(window, "requestAnimationFrame").and.callFake((callback) => {
+      staleFrames.push(callback);
+      return -staleFrames.length;
+    });
+    view.requestUpdate();
+    view.requestUpdate();
+    model.requestFlushChanges();
+    model.requestFlushChanges();
+    expect(staleFrames.length).toBe(2);
+    oldFrame.and.callThrough();
+
     const extra = await lumine.workspace.detachItem(editor, { show: true });
     const nativeWindow = extra.getDocument().defaultView;
     expect(editor.getElement().querySelector("lumine-text-editor-minimap")).toBe(view);
@@ -28,10 +41,19 @@ describe("minimap in editor windows", () => {
     spyOnProperty(nativeWindow, "devicePixelRatio", "get").and.returnValue(1.25);
     model.setDevicePixelRatioRounding(false);
     expect(model.getDevicePixelRatio()).toBe(1.25);
-    await conditionPromise(() => !view.frameRequested);
+    await conditionPromise(() => !view.paintFrame.pending && !model.flushFrame.pending);
+    const paint = spyOn(view, "update").and.callThrough();
+    const flush = spyOn(model, "flushChanges").and.callThrough();
+    for (const callback of staleFrames) callback(0);
+    expect(paint).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+
     const frame = spyOn(nativeWindow, "requestAnimationFrame").and.callThrough();
     view.requestForcedUpdate();
-    expect(frame).toHaveBeenCalled();
+    view.requestUpdate();
+    model.requestFlushChanges();
+    model.requestFlushChanges();
+    expect(frame).toHaveBeenCalledTimes(2);
     const resizeEdge = view.getBoundingClientRect().left;
     const initialWidth = lumine.config.get("minimap.width");
     const resizePointer = (target, type, x, buttons = 1) =>
@@ -47,8 +69,10 @@ describe("minimap in editor windows", () => {
         }),
       );
     resizePointer(view.resizeHandle, "pointerdown", resizeEdge);
-    expect(view.widthResize.window).toBe(nativeWindow);
+    frame.calls.reset();
+    resizePointer(extra.getDocument(), "pointermove", resizeEdge - 10);
     resizePointer(extra.getDocument(), "pointermove", resizeEdge - 20);
+    expect(frame).toHaveBeenCalledTimes(1);
     await conditionPromise(() => view.offsetWidth === initialWidth + 20);
     expect(lumine.config.get("minimap.width")).toBe(initialWidth);
     resizePointer(extra.getDocument(), "pointerup", resizeEdge - 20, 0);
