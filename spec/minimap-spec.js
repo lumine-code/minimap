@@ -639,7 +639,6 @@ describe("minimap", () => {
       minimapElement.drawLines.calls.reset();
 
       minimapElement.measureHeightAndWidth(false, false);
-      minimapElement.update();
 
       const after = minimapElement.tokensLayer.getSize();
       expect(after.width).toBe(Math.trunc(minimapElement.width * 1.5));
