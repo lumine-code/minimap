@@ -105,6 +105,40 @@ describe("minimap", () => {
       await waitForPaint(() => minimap.isDestroyed(), "the minimap to be destroyed");
       assert.equal(minimap.isDestroyed(), true);
     });
+
+    it("releases hidden highlighting and displays the edited text on the first same-size reveal", async (t) => {
+      const pane = lumine.workspace.paneForItem(editor);
+      const requests = t.mock.method(editor, "requestHighlightingForScreenRows");
+      const hasInk = () => {
+        const { canvas, context } = minimapElement.tokensLayer;
+        const { data } = context.getImageData(0, 0, canvas.width, 16);
+        return data.some((value, i) => i % 4 === 3 && value > 0);
+      };
+      await settle();
+      minimapElement.forceUpdateNow();
+      assert.equal(hasInk(), true);
+      await lumine.workspace.open();
+      await waitForPaint(() => !minimapElement.layoutVisible, "the original minimap to hide");
+      globalThis.assertCalledWith(requests, minimapElement, 0, 0);
+      const paint = t.mock.method(minimapElement, "update");
+      editor.setText("\n".repeat(60));
+      minimap.flushChanges();
+      await settle();
+      assert.equal(minimapElement.pendingChanges.length, 0);
+      assert.equal(paint.mock.callCount(), 0);
+      let firstPaint;
+      const observer = new ResizeObserver(() => {
+        if (minimapElement.clientWidth > 0) firstPaint ??= hasInk();
+      });
+      observer.observe(minimapElement);
+      try {
+        pane.activateItem(editor);
+        await waitForPaint(() => firstPaint != null, "the first minimap measurement on reveal");
+        assert.equal(firstPaint, false);
+      } finally {
+        observer.disconnect();
+      }
+    });
   });
 
   describe("minimap:toggle", () => {
