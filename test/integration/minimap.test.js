@@ -1,4 +1,14 @@
-const { styleReader } = require("../lib/style-reader");
+const { describe, beforeEach, it, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+
+function isCloseTo(actual, expected, precision = 2) {
+  if (actual === null || expected === null) throw new TypeError("Expected numbers");
+  if (Math.abs(expected) === Infinity) return actual === expected;
+  const scale = 10 ** (precision + 1);
+  return Math.round(Math.abs(expected - actual) * scale) <= (10 ** -precision / 2) * scale;
+}
+const { styleReader } = require("../../lib/style-reader");
 
 describe("minimap", () => {
   // Processing fixtures use a real grammar; None deliberately disables this package.
@@ -12,8 +22,7 @@ describe("minimap", () => {
     return new Promise((resolve) => requestAnimationFrame(resolve));
   }
 
-  // The runner freezes `setTimeout`, so asynchronous expectations are polled on
-  // animation frames instead of wall-clock time.
+  // Poll layout after each animation frame so asynchronous changes have painted.
   async function until(predicate, description) {
     for (let i = 0; i < 600; i++) {
       if (predicate()) {
@@ -41,11 +50,11 @@ describe("minimap", () => {
     }
   }
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     workspaceElement = lumine.views.getView(lumine.workspace);
     workspaceElement.style.width = "800px";
     workspaceElement.style.height = "400px";
-    jasmine.attachToDOM(workspaceElement);
+    globalThis.attachToDOM(workspaceElement);
 
     // Redraw immediately on buffer changes instead of debouncing through the
     // frozen `setTimeout`.
@@ -74,20 +83,20 @@ describe("minimap", () => {
     minimapElement = findMinimapElement();
     minimap = minimapElement.getModel();
 
-    spyOn(minimapElement, "drawLines").and.callThrough();
+    t.mock.method(minimapElement, "drawLines");
   });
 
   describe("activation", () => {
     it("attaches a minimap element to the text editor", () => {
-      expect(minimapElement).not.toBeNull();
-      expect(minimapElement.tagName.toLowerCase()).toBe("lumine-text-editor-minimap");
-      expect(editorElement.getAttribute("with-minimap")).toBe("right");
+      assert.notEqual(minimapElement, null);
+      assert.equal(minimapElement.tagName.toLowerCase(), "lumine-text-editor-minimap");
+      assert.equal(editorElement.getAttribute("with-minimap"), "right");
     });
 
     it("associates the minimap model with the editor", () => {
-      expect(minimap.getTextEditor()).toBe(editor);
-      expect(mainModule.minimapForEditor(editor)).toBe(minimap);
-      expect(lumine.views.getView(minimap)).toBe(minimapElement);
+      assert.equal(minimap.getTextEditor(), editor);
+      assert.equal(mainModule.minimapForEditor(editor), minimap);
+      assert.equal(lumine.views.getView(minimap), minimapElement);
     });
 
     it("attaches a minimap to editors opened after activation", async () => {
@@ -97,13 +106,13 @@ describe("minimap", () => {
         () => otherElement.querySelector("lumine-text-editor-minimap"),
         "a minimap on the new editor",
       );
-      expect(otherElement.querySelector("lumine-text-editor-minimap")).not.toBeNull();
+      assert.notEqual(otherElement.querySelector("lumine-text-editor-minimap"), null);
     });
 
     it("destroys the minimap when the editor is destroyed", async () => {
       editor.destroy();
       await until(() => minimap.isDestroyed(), "the minimap to be destroyed");
-      expect(minimap.isDestroyed()).toBe(true);
+      assert.equal(minimap.isDestroyed(), true);
     });
   });
 
@@ -111,13 +120,13 @@ describe("minimap", () => {
     it("removes the minimap element and restores it on the next toggle", async () => {
       lumine.commands.dispatch(workspaceElement, "minimap:toggle");
       await until(() => !findMinimapElement(), "the minimap element to detach");
-      expect(findMinimapElement()).toBeNull();
-      expect(editorElement.hasAttribute("with-minimap")).toBe(false);
+      assert.equal(findMinimapElement(), null);
+      assert.equal(editorElement.hasAttribute("with-minimap"), false);
 
       lumine.commands.dispatch(workspaceElement, "minimap:toggle");
       await until(() => findMinimapElement(), "the minimap element to re-attach");
-      expect(findMinimapElement()).not.toBeNull();
-      expect(editorElement.getAttribute("with-minimap")).toBe("right");
+      assert.notEqual(findMinimapElement(), null);
+      assert.equal(editorElement.getAttribute("with-minimap"), "right");
     });
 
     it("makes the editors measure around a minimap that comes back", async () => {
@@ -140,14 +149,14 @@ describe("minimap", () => {
           component.getClientContainerWidth() === clientContainerWidth(component),
         "the editor to settle around the minimap",
       );
-      expect(component.getClientContainerWidth()).toBe(clientContainerWidth(component));
+      assert.equal(component.getClientContainerWidth(), clientContainerWidth(component));
     });
   });
 
   describe("deactivation", () => {
     it("removes all minimap elements", async () => {
       await lumine.packages.deactivatePackage("minimap");
-      expect(findMinimapElement()).toBeNull();
+      assert.equal(findMinimapElement(), null);
     });
 
     it("makes the editors re-measure the width the minimap gave back", async () => {
@@ -161,7 +170,7 @@ describe("minimap", () => {
         "the editor to settle on the width left by the minimap",
       );
       const widthWithMinimap = component.getClientContainerWidth();
-      expect(widthWithMinimap).toBeLessThan(editorElement.offsetWidth);
+      assert.ok(widthWithMinimap < editorElement.offsetWidth);
       await settle();
 
       await lumine.packages.deactivatePackage("minimap");
@@ -170,7 +179,7 @@ describe("minimap", () => {
         () => component.getClientContainerWidth() > widthWithMinimap,
         "the editor to re-measure without the minimap",
       );
-      expect(component.getClientContainerWidth()).toBe(clientContainerWidth(component));
+      assert.equal(component.getClientContainerWidth(), clientContainerWidth(component));
     });
   });
 
@@ -192,59 +201,60 @@ describe("minimap", () => {
       minimapElement.forceUpdateNow();
       const fresh = pixels();
       const mismatch = partial.findIndex((value, i) => value !== fresh[i]);
-      expect(mismatch)
-        .withContext(
-          `Canvas ${canvas.width} × ${canvas.height}, expected ${fresh[mismatch]}, got ${partial[mismatch]}`,
-        )
-        .toBe(-1);
+      assert.equal(
+        mismatch,
+        -1,
+        `Canvas ${canvas.width} × ${canvas.height}, expected ${fresh[mismatch]}, got ${partial[mismatch]}`,
+      );
     }
 
-    it("reads editor geometry once per frame, including at the scroll origin", async () => {
+    it("reads editor geometry once per frame, including at the scroll origin", async (t) => {
       await settle();
       editorElement.setScrollTop(0);
-      const position = spyOn(minimap, "getScrollTop").and.callThrough();
-      const editorPosition = spyOn(minimap.adapter, "computeScrollTop").and.callThrough();
-      const count = spyOn(editor, "getScreenLineCount").and.callThrough();
-      const ratio = spyOn(minimap, "getDevicePixelRatio").and.callThrough();
+      const position = t.mock.method(minimap, "getScrollTop");
+      const editorPosition = t.mock.method(minimap.adapter, "computeScrollTop");
+      const count = t.mock.method(editor, "getScreenLineCount");
+      const ratio = t.mock.method(minimap, "getDevicePixelRatio");
       minimapElement.forceUpdateNow();
       for (const read of [position, editorPosition, count, ratio]) {
-        expect(read).toHaveBeenCalledTimes(1);
+        assert.equal(read.mock.callCount(), 1);
       }
       const top = minimapElement.visibleArea.style.top;
       editorElement.setScrollTop(40);
       minimapElement.update();
-      expect(minimapElement.visibleArea.style.top).not.toBe(top);
-      expect(position).toHaveBeenCalledTimes(2);
-      expect(editorPosition).toHaveBeenCalledTimes(2);
+      assert.notEqual(minimapElement.visibleArea.style.top, top);
+      assert.equal(position.mock.callCount(), 2);
+      assert.equal(editorPosition.mock.callCount(), 2);
     });
 
-    it("replaces transparent rows in the existing backing store when the token limit changes", async () => {
+    it("replaces transparent rows in the existing backing store when the token limit changes", async (t) => {
       editor.setText("null\n");
       await settle();
-      spyOn(editor, "getInvisibles").and.returnValue({});
+      const invisibles = {};
+      t.mock.method(editor, "getInvisibles", () => invisibles);
       const layer = minimapElement.tokensLayer;
-      const reset = spyOn(layer, "resetOffscreenSize").and.callThrough();
+      const reset = t.mock.method(layer, "resetOffscreenSize");
       const alpha = () => layer.offscreenContext.getImageData(0, 0, 1, 1).data[3];
       minimapElement.forceUpdateNow();
-      expect(alpha()).toBeGreaterThan(0);
-      const tokens = spyOn(editor, "tokensForScreenRow").and.callThrough();
+      assert.ok(alpha() > 0);
+      const tokens = t.mock.method(editor, "tokensForScreenRow");
       lumine.config.set("minimap.maxTokensInOneLine", 0);
       minimapElement.update();
-      expect(alpha()).toBe(0);
-      expect(tokens).not.toHaveBeenCalled();
+      assert.ok(alpha() === 0);
+      assert.equal(tokens.mock.callCount(), 0);
       lumine.config.unset("minimap.maxTokensInOneLine");
       minimapElement.update();
-      expect(alpha()).toBeGreaterThan(0);
-      expect(reset).not.toHaveBeenCalled();
+      assert.ok(alpha() > 0);
+      assert.equal(reset.mock.callCount(), 0);
     });
 
-    it("normalizes screen change batches and ignores offscreen color updates", async () => {
+    it("normalizes screen change batches and ignores offscreen color updates", async (t) => {
       editor.setText("line\n".repeat(2000));
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       await settle();
       minimap.flushChanges();
       minimapElement.forceUpdateNow();
-      minimapElement.drawLines.calls.reset();
+      minimapElement.drawLines.mock.resetCalls();
       const { Range } = require("lumine");
       const changed = [];
       const subscription = minimap.onDidChange((change) => changed.push(change));
@@ -260,26 +270,31 @@ describe("minimap", () => {
         emit(1800, 1810);
         minimap.flushChanges();
         minimapElement.updateCanvas();
-        expect(changed).toEqual([{ start: 1800, end: 1810, screenDelta: 0, bufferDelta: 0 }]);
-        expect(minimapElement.drawLines).not.toHaveBeenCalled();
-        spyOn(editor, "tokensForScreenRow").and.callThrough();
+        assert.deepEqual(changed, [{ start: 1800, end: 1810, screenDelta: 0, bufferDelta: 0 }]);
+        assert.equal(minimapElement.drawLines.mock.callCount(), 0);
+        t.mock.method(editor, "tokensForScreenRow");
         emit(5, 6);
         minimap.flushChanges();
         minimapElement.updateCanvas();
-        expect(minimapElement.drawLines).toHaveBeenCalledTimes(1);
-        const rows = editor.tokensForScreenRow.calls.allArgs().map((args) => args[0]);
-        expect(rows).toEqual([5, 6]);
+        assert.equal(minimapElement.drawLines.mock.callCount(), 1);
+        const rows = editor.tokensForScreenRow.mock.calls
+          .map((call) => call.arguments)
+          .map((args) => args[0]);
+        assert.deepEqual(rows, [5, 6]);
 
         // Fractional pixels bypass the tile cache, exposing redundant gap reads.
-        spyOn(minimap, "getDevicePixelRatio").and.returnValue(1.5);
+        t.mock.method(minimap, "getDevicePixelRatio", () => 1.5);
         minimapElement.updateCanvasesSize(minimapElement.width);
         minimapElement.forceUpdateNow();
-        editor.tokensForScreenRow.calls.reset();
+        editor.tokensForScreenRow.mock.resetCalls();
         emit(5, 6);
         emit(8, 8);
         minimap.flushChanges();
         minimapElement.updateCanvas();
-        expect(editor.tokensForScreenRow.calls.allArgs().map(([row]) => row)).toEqual([5, 6, 8]);
+        assert.deepEqual(
+          editor.tokensForScreenRow.mock.calls.map((call) => call.arguments).map(([row]) => row),
+          [5, 6, 8],
+        );
         expectFreshPixels();
       } finally {
         subscription.dispose();
@@ -328,24 +343,25 @@ describe("minimap", () => {
         ],
         "new\n",
       );
-      expect(minimap.pendingChangeEvents.length).toBeGreaterThan(0);
+      assert.ok(minimap.pendingChangeEvents.length > 0);
       minimapElement.forceUpdateNow();
-      expect(minimap.pendingChangeEvents.length).toBe(0);
-      minimapElement.drawLines.calls.reset();
+      assert.ok(minimap.pendingChangeEvents.length === 0);
+      minimapElement.drawLines.mock.resetCalls();
       minimap.flushChanges();
       minimapElement.update();
-      expect(minimapElement.drawLines).not.toHaveBeenCalled();
+      assert.equal(minimapElement.drawLines.mock.callCount(), 0);
       expectFreshPixels();
     });
 
-    it("keeps the raster aligned after scrolling or shifting rows by half a device pixel", async () => {
+    it("keeps the raster aligned after scrolling or shifting rows by half a device pixel", async (t) => {
       editor.setText("text\n".repeat(1000));
       await settle();
-      spyOn(minimap, "getDevicePixelRatio").and.returnValue(1.5);
-      const scroll = spyOn(minimap, "getScrollTop").and.returnValue(0);
+      t.mock.method(minimap, "getDevicePixelRatio", () => 1.5);
+      const scroll = t.mock.method(minimap, "getScrollTop", () => 0);
       minimapElement.updateCanvasesSize(minimapElement.width);
       minimapElement.forceUpdateNow();
-      scroll.and.returnValue(minimap.getLineHeight());
+      const scrollTop = minimap.getLineHeight();
+      scroll.mock.mockImplementation(() => scrollTop);
       minimapElement.update();
       expectFreshPixels();
       editor.setTextInBufferRange(
@@ -360,15 +376,15 @@ describe("minimap", () => {
       expectFreshPixels();
     });
 
-    it("restores the bottom row when a scroll exposes its clipped pixels", async () => {
+    it("restores the bottom row when a scroll exposes its clipped pixels", async (t) => {
       editor.setText("text\n".repeat(1000));
       await settle();
-      spyOn(minimap, "getDevicePixelRatio").and.returnValue(1);
-      spyOn(minimap, "getScreenHeight").and.returnValue(301);
-      const scroll = spyOn(minimap, "getScrollTop").and.returnValue(2.5);
+      t.mock.method(minimap, "getDevicePixelRatio", () => 1);
+      t.mock.method(minimap, "getScreenHeight", () => 301);
+      const scroll = t.mock.method(minimap, "getScrollTop", () => 2.5);
       minimapElement.setCanvasesSize(120, 304);
       minimapElement.forceUpdateNow();
-      scroll.and.returnValue(5.5);
+      scroll.mock.mockImplementation(() => 5.5);
       minimapElement.update();
       expectFreshPixels();
     });
@@ -379,26 +395,26 @@ describe("minimap", () => {
       lumine.config.set("minimap.independentMinimapScroll", true);
       minimap.setScrollTop(1500);
       minimapElement.update();
-      expect(minimapElement.offscreenFirstRow).toBeGreaterThan(0);
+      assert.ok(minimapElement.offscreenFirstRow > 0);
       editor.setText("text\n".repeat(10));
       minimap.flushChanges();
       minimapElement.update();
-      expect(minimap.getScrollTop()).toBe(0);
-      expect(minimapElement.offscreenFirstRow).toBe(0);
+      assert.ok(minimap.getScrollTop() === 0);
+      assert.ok(minimapElement.offscreenFirstRow === 0);
       expectFreshPixels();
     });
 
     it("is visible and sized within the editor", async () => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
-      expect(minimapElement.offsetWidth).toBeGreaterThan(0);
-      expect(minimapElement.offsetHeight).toBeGreaterThan(0);
+      assert.ok(minimapElement.offsetWidth > 0);
+      assert.ok(minimapElement.offsetHeight > 0);
     });
 
     it("redraws the canvas when the buffer changes", async () => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
-      await until(() => minimapElement.drawLines.calls.count() > 0, "an initial draw");
+      await until(() => minimapElement.drawLines.mock.callCount() > 0, "an initial draw");
 
-      minimapElement.drawLines.calls.reset();
+      minimapElement.drawLines.mock.resetCalls();
       editor.setTextInBufferRange(
         [
           [0, 0],
@@ -407,61 +423,66 @@ describe("minimap", () => {
         "some new text ",
       );
 
-      await until(() => minimapElement.drawLines.calls.count() > 0, "a redraw after the edit");
-      expect(minimapElement.drawLines).toHaveBeenCalled();
+      await until(() => minimapElement.drawLines.mock.callCount() > 0, "a redraw after the edit");
+      assert.ok(minimapElement.drawLines.mock.callCount() > 0);
     });
 
-    it("moves the viewport indicator without rewriting unchanged canvas pixels", async () => {
+    it("moves the viewport indicator without rewriting unchanged canvas pixels", async (t) => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       await settle();
       minimapElement.forceUpdateNow();
       const { canvas, context } = minimapElement.tokensLayer;
       const before = Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data);
       const top = parseFloat(minimapElement.visibleArea.style.top);
-      minimapElement.drawLines.calls.reset();
-      spyOn(minimapElement.tokensLayer, "clearCanvas").and.callThrough();
-      spyOn(minimapElement.tokensLayer, "copyToOffscreen").and.callThrough();
-      spyOn(minimapElement.markers, "draw").and.callThrough();
+      minimapElement.drawLines.mock.resetCalls();
+      t.mock.method(minimapElement.tokensLayer, "clearCanvas");
+      t.mock.method(minimapElement.tokensLayer, "copyToOffscreen");
+      t.mock.method(minimapElement.markers, "draw");
 
       editorElement.setScrollTop(40);
       minimapElement.update();
 
-      expect(parseFloat(minimapElement.visibleArea.style.top)).toBeGreaterThan(top);
-      expect(minimapElement.drawLines).not.toHaveBeenCalled();
-      expect(minimapElement.tokensLayer.clearCanvas).not.toHaveBeenCalled();
-      expect(minimapElement.tokensLayer.copyToOffscreen).not.toHaveBeenCalled();
-      expect(minimapElement.markers.draw).not.toHaveBeenCalled();
-      expect(Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data)).toEqual(
+      assert.ok(parseFloat(minimapElement.visibleArea.style.top) > top);
+      assert.equal(minimapElement.drawLines.mock.callCount(), 0);
+      assert.equal(minimapElement.tokensLayer.clearCanvas.mock.callCount(), 0);
+      assert.equal(minimapElement.tokensLayer.copyToOffscreen.mock.callCount(), 0);
+      assert.equal(minimapElement.markers.draw.mock.callCount(), 0);
+      assert.deepEqual(
+        Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data),
         before,
       );
     });
 
-    it("moves tokens and markers together through fractional rows without repainting", async () => {
+    it("moves tokens and markers together through fractional rows without repainting", async (t) => {
       editor.setText("row with content\n".repeat(1000));
       await settle();
-      const scroll = spyOn(minimap, "getScrollTop").and.returnValue(30.25);
+      const scroll = t.mock.method(minimap, "getScrollTop", () => 30.25);
       minimapElement.update();
-      spyOn(minimapElement.tokensLayer, "copyToOffscreen").and.callThrough();
-      spyOn(minimapElement.markers, "draw").and.callThrough();
+      t.mock.method(minimapElement.tokensLayer, "copyToOffscreen");
+      t.mock.method(minimapElement.markers, "draw");
       const layer = minimapElement.tokensLayer.canvas.parentElement;
       const origin = () => new DOMMatrix(getComputedStyle(layer).transform).m42;
       const lineHeight = minimap.getLineHeight();
       const firstRow = minimap.getFirstVisibleScreenRow();
-      expect(layer).not.toBe(minimapElement);
-      expect(minimapElement.markers.element.parentElement).toBe(layer);
-      expect(origin() - firstRow * lineHeight).toBeCloseTo(-30.25, 5);
+      assert.notEqual(layer, minimapElement);
+      assert.equal(minimapElement.markers.element.parentElement, layer);
+      assert.ok(isCloseTo(origin() - firstRow * lineHeight, -30.25, 5));
 
-      scroll.and.returnValue(30.75);
+      scroll.mock.mockImplementation(() => 30.75);
       minimapElement.update();
-      expect(origin() - firstRow * lineHeight).toBeCloseTo(-30.75, 5);
-      expect(minimapElement.tokensLayer.copyToOffscreen).not.toHaveBeenCalled();
-      expect(minimapElement.markers.draw).not.toHaveBeenCalled();
+      assert.ok(isCloseTo(origin() - firstRow * lineHeight, -30.75, 5));
+      assert.equal(minimapElement.tokensLayer.copyToOffscreen.mock.callCount(), 0);
+      assert.equal(minimapElement.markers.draw.mock.callCount(), 0);
 
-      scroll.and.returnValue(30.25 + lineHeight);
+      const nextScrollTop = 30.25 + lineHeight;
+      scroll.mock.mockImplementation(() => nextScrollTop);
       minimapElement.update();
-      expect(origin() - minimap.getFirstVisibleScreenRow() * lineHeight).toBeCloseTo(
-        -30.25 - lineHeight,
-        5,
+      assert.ok(
+        isCloseTo(
+          origin() - minimap.getFirstVisibleScreenRow() * lineHeight,
+          -30.25 - lineHeight,
+          5,
+        ),
       );
     });
 
@@ -478,8 +499,8 @@ describe("minimap", () => {
           editorElement.setScrollTop(top);
           minimapElement.update();
         }
-        expect(observer.takeRecords().length).toBe(0);
-        expect(minimapElement.visibleArea.style.top).not.toBe(previousTop);
+        assert.ok(observer.takeRecords().length === 0);
+        assert.notEqual(minimapElement.visibleArea.style.top, previousTop);
       } finally {
         observer.disconnect();
       }
@@ -493,21 +514,21 @@ describe("minimap", () => {
       const previous = canvas.style.cssText;
       canvas.style.color = "red";
       minimapElement.update();
-      expect(canvas.style.cssText).toBe(previous);
+      assert.equal(canvas.style.cssText, previous);
       minimapElement.useHardwareAcceleration = !minimapElement.useHardwareAcceleration;
       minimapElement.update();
-      expect(canvas.style.cssText).not.toBe(previous);
+      assert.notEqual(canvas.style.cssText, previous);
       const observer = new MutationObserver(() => {});
       observer.observe(canvas, { attributes: true, attributeFilter: ["style"] });
       try {
         minimapElement.update();
-        expect(observer.takeRecords().length).toBe(0);
+        assert.ok(observer.takeRecords().length === 0);
       } finally {
         observer.disconnect();
       }
     });
 
-    it("keeps deferred row edits out of geometry-only frames until their redraw delay expires", async () => {
+    it("keeps deferred row edits out of geometry-only frames until their redraw delay expires", async (t) => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       await settle();
       lumine.config.set("minimap.redrawDelay", 300);
@@ -515,7 +536,7 @@ describe("minimap", () => {
       const { canvas, context } = minimapElement.tokensLayer;
       const pixels = () => Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data);
       const before = pixels();
-      spyOn(minimapElement.tokensLayer, "copyToOffscreen").and.callThrough();
+      t.mock.method(minimapElement.tokensLayer, "copyToOffscreen");
 
       try {
         editor.setTextInBufferRange(
@@ -528,17 +549,17 @@ describe("minimap", () => {
         editorElement.setScrollTop(40);
         minimapElement.update();
 
-        expect(minimap.pendingChangeEvents.length).toBeGreaterThan(0);
-        expect(minimapElement.tokensLayer.copyToOffscreen).not.toHaveBeenCalled();
-        expect(pixels()).toEqual(before);
+        assert.ok(minimap.pendingChangeEvents.length > 0);
+        assert.equal(minimapElement.tokensLayer.copyToOffscreen.mock.callCount(), 0);
+        assert.deepEqual(pixels(), before);
 
         minimap.flushChanges();
         minimapElement.update();
-        expect(minimapElement.tokensLayer.copyToOffscreen).toHaveBeenCalled();
+        assert.ok(minimapElement.tokensLayer.copyToOffscreen.mock.callCount() > 0);
         const after = pixels();
-        expect(after).not.toEqual(before);
+        assert.notDeepEqual(after, before);
         minimapElement.forceUpdateNow();
-        expect(pixels()).toEqual(after);
+        assert.deepEqual(pixels(), after);
       } finally {
         lumine.config.set("minimap.redrawDelay", 0);
       }
@@ -551,16 +572,16 @@ describe("minimap", () => {
       await settle();
       minimapElement.forceUpdateNow();
       const firstRow = minimapElement.offscreenFirstRow;
-      minimapElement.drawLines.calls.reset();
+      minimapElement.drawLines.mock.resetCalls();
 
       editorElement.setScrollTop(800);
       minimapElement.update();
 
-      expect(minimapElement.offscreenFirstRow).toBeGreaterThan(firstRow);
-      expect(minimapElement.drawLines).toHaveBeenCalled();
-      minimapElement.drawLines.calls.reset();
+      assert.ok(minimapElement.offscreenFirstRow > firstRow);
+      assert.ok(minimapElement.drawLines.mock.callCount() > 0);
+      minimapElement.drawLines.mock.resetCalls();
       minimapElement.forceUpdateNow();
-      expect(minimapElement.drawLines).toHaveBeenCalled();
+      assert.ok(minimapElement.drawLines.mock.callCount() > 0);
     });
 
     it("redraws a reset backing store even when its dimensions did not change", async () => {
@@ -570,88 +591,90 @@ describe("minimap", () => {
       const { width, height } = minimapElement.tokensLayer.getSize();
       const { context } = minimapElement.tokensLayer;
       const before = Array.from(context.getImageData(0, 0, width, height).data);
-      minimapElement.drawLines.calls.reset();
+      minimapElement.drawLines.mock.resetCalls();
 
       minimapElement.setCanvasesSize(width, height);
       minimapElement.updateCanvas();
 
-      expect(minimapElement.drawLines).toHaveBeenCalled();
-      expect(Array.from(context.getImageData(0, 0, width, height).data)).toEqual(before);
+      assert.ok(minimapElement.drawLines.mock.callCount() > 0);
+      assert.deepEqual(Array.from(context.getImageData(0, 0, width, height).data), before);
     });
 
-    it("bounds token materialization to the canvas width on very long rows", async () => {
+    it("bounds token materialization to the canvas width on very long rows", async (t) => {
       editor.setText("x".repeat(100000));
       editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       await settle();
       const original = editor.tokensForScreenRow.bind(editor);
-      const tokens = spyOn(editor, "tokensForScreenRow").and.callFake((row, options) => {
-        expect(Number.isFinite(options.maxColumns)).toBeTrue();
+      const tokens = t.mock.method(editor, "tokensForScreenRow", (row, options) => {
+        assert.equal(Number.isFinite(options.maxColumns), true);
         const result = original(row, options);
-        expect(result.reduce((length, token) => length + token.text.length, 0)).toBeLessThanOrEqual(
-          options.maxColumns,
+        assert.ok(
+          result.reduce((length, token) => length + token.text.length, 0) <= options.maxColumns,
         );
         return result;
       });
-      const ratio = spyOn(minimap, "getDevicePixelRatio").and.returnValue(1);
-      const highlighting = spyOn(editor, "requestHighlightingForScreenRows").and.callThrough();
+      const ratio = t.mock.method(minimap, "getDevicePixelRatio", () => 1);
+      const highlighting = t.mock.method(editor, "requestHighlightingForScreenRows");
       for (const scale of [1, 1.5]) {
-        ratio.and.returnValue(scale);
+        ratio.mock.mockImplementation(() => scale);
         minimapElement.updateCanvasesSize(minimapElement.width);
         minimapElement.forceUpdateNow();
-        expect(tokens).toHaveBeenCalled();
+        assert.ok(tokens.mock.callCount() > 0);
         const width = minimapElement.tokensLayer.getSize().width;
-        expect(tokens.calls.mostRecent().args[1].maxColumns).toBe(
+        assert.equal(
+          tokens.mock.calls.at(-1).arguments[1].maxColumns,
           Math.ceil(width / (minimap.getCharWidth() * scale)) + 1,
         );
-        expect(highlighting.calls.mostRecent().args).toEqual([
+        assert.deepEqual(highlighting.mock.calls.at(-1).arguments, [
           minimapElement,
           minimapElement.offscreenFirstRow,
           minimapElement.offscreenLastRow,
-          { maxColumns: tokens.calls.mostRecent().args[1].maxColumns },
+          { maxColumns: tokens.mock.calls.at(-1).arguments[1].maxColumns },
         ]);
-        tokens.calls.reset();
+        tokens.mock.resetCalls();
       }
     });
 
-    it("does not reset an unchanged canvas on a scaled display", async () => {
+    it("does not reset an unchanged canvas on a scaled display", async (t) => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       await settle();
-      spyOn(minimap, "getDevicePixelRatio").and.returnValue(1.5);
+      t.mock.method(minimap, "getDevicePixelRatio", () => 1.5);
       minimapElement.updateCanvasesSize(minimapElement.width);
       minimapElement.forceUpdateNow();
-      spyOn(minimapElement, "setCanvasesSize").and.callThrough();
-      minimapElement.drawLines.calls.reset();
+      t.mock.method(minimapElement, "setCanvasesSize");
+      minimapElement.drawLines.mock.resetCalls();
 
       minimapElement.updateCanvasesSize(minimapElement.width);
       minimapElement.updateCanvas();
 
-      expect(minimapElement.setCanvasesSize).not.toHaveBeenCalled();
-      expect(minimapElement.drawLines).not.toHaveBeenCalled();
+      assert.equal(minimapElement.setCanvasesSize.mock.callCount(), 0);
+      assert.equal(minimapElement.drawLines.mock.callCount(), 0);
     });
 
-    it("refreshes the backing resolution when scale changes without a CSS resize", async () => {
+    it("refreshes the backing resolution when scale changes without a CSS resize", async (t) => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       await settle();
       minimapElement.forceUpdateNow();
       const before = minimapElement.tokensLayer.getSize();
-      spyOn(minimap, "getDevicePixelRatio").and.returnValue(1.5);
-      minimapElement.drawLines.calls.reset();
+      t.mock.method(minimap, "getDevicePixelRatio", () => 1.5);
+      minimapElement.drawLines.mock.resetCalls();
 
       minimapElement.measureHeightAndWidth(false, false);
 
       const after = minimapElement.tokensLayer.getSize();
-      expect(after.width).toBe(Math.trunc(minimapElement.width * 1.5));
-      expect(after.height).toBe(
+      assert.equal(after.width, Math.trunc(minimapElement.width * 1.5));
+      assert.equal(
+        after.height,
         Math.trunc((minimapElement.height + minimap.getLineHeight()) * 1.5),
       );
-      expect(after).not.toEqual(before);
-      expect(minimapElement.drawLines).toHaveBeenCalled();
+      assert.notDeepEqual(after, before);
+      assert.ok(minimapElement.drawLines.mock.callCount() > 0);
     });
 
-    it("scrolls the editor when the canvas is pressed", async () => {
+    it("scrolls the editor when the canvas is pressed", async (t) => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
-      spyOn(minimap, "setTextEditorScrollTop");
+      t.mock.method(minimap, "setTextEditorScrollTop", () => {});
 
       const canvas = minimapElement.getFrontCanvas();
       const { top, left } = canvas.getBoundingClientRect();
@@ -664,19 +687,25 @@ describe("minimap", () => {
         }),
       );
 
-      expect(minimap.setTextEditorScrollTop).toHaveBeenCalled();
+      assert.ok(minimap.setTextEditorScrollTop.mock.callCount() > 0);
     });
 
-    it("hit-tests the visible fraction of a canvas row after scrolling", async () => {
+    it("hit-tests the visible fraction of a canvas row after scrolling", async (t) => {
       await settle();
       const lineHeight = minimap.getLineHeight();
-      spyOn(minimap, "getScrollTop").and.returnValue(lineHeight * 10 + lineHeight * 0.75);
-      spyOn(minimap, "setTextEditorScrollTop");
-      const pixel = spyOn(editorElement, "pixelPositionForScreenPosition").and.callThrough();
+      const scrollOffset = lineHeight * 10 + lineHeight * 0.75;
+      t.mock.method(minimap, "getScrollTop", () => scrollOffset);
+      t.mock.method(minimap, "setTextEditorScrollTop", () => {});
+      const pixel = t.mock.method(editorElement, "pixelPositionForScreenPosition");
       minimapElement.canvasLeftMousePressed(
         minimapElement.getBoundingClientRect().top + lineHeight * 0.5,
       );
-      expect(pixel).toHaveBeenCalledWith([11, 0]);
+      assert.ok(
+        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+          pixel.mock.calls,
+          [[11, 0]],
+        ),
+      );
     });
   });
 
@@ -694,7 +723,7 @@ describe("minimap", () => {
         await settle();
         editorElement.component.setScrollTop(40);
         minimap.adapter.clearCache();
-        expect(minimap.adapter.getScrollTop()).toBe(0);
+        assert.ok(minimap.adapter.getScrollTop() === 0);
       } finally {
         decoration.destroy();
         marker.destroy();
@@ -716,20 +745,20 @@ describe("minimap", () => {
         const component = editorElement.component;
         const lineHeight = editor.getLineHeightInPixels();
         component.setScrollTop(component.pixelPositionAfterBlocksForRow(600) + 3.25);
-        expect(component.renderedScreenLineForRow(600)).toBeUndefined();
+        assert.equal(component.renderedScreenLineForRow(600), undefined);
         minimap.adapter.clearCache();
         const beforePaint = minimap.adapter.getScrollTop();
         component.updateSync();
         minimap.adapter.clearCache();
-        expect(beforePaint).toBeCloseTo(600 * lineHeight + 3.25, 5);
-        expect(minimap.adapter.getScrollTop()).toBeCloseTo(beforePaint, 5);
+        assert.ok(isCloseTo(beforePaint, 600 * lineHeight + 3.25, 5));
+        assert.ok(isCloseTo(minimap.adapter.getScrollTop(), beforePaint, 5));
       } finally {
         decoration.destroy();
         marker.destroy();
       }
     });
 
-    it("keeps block-aware vertical scroll reads independent of horizontal measurements", async () => {
+    it("keeps block-aware vertical scroll reads independent of horizontal measurements", async (t) => {
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       const block = document.createElement("div");
       block.style.height = "40px";
@@ -745,17 +774,17 @@ describe("minimap", () => {
       await settle();
       component.horizontalPixelPositionsByScreenLineId.clear();
       minimap.adapter.clearCache();
-      spyOn(component, "updateSync").and.callThrough();
-      spyOn(editorElement, "pixelPositionForScreenPosition").and.callThrough();
+      t.mock.method(component, "updateSync");
+      t.mock.method(editorElement, "pixelPositionForScreenPosition");
 
       const firstRow = editorElement.getFirstVisibleScreenRow();
       const expected =
         firstRow * editor.getLineHeightInPixels() +
         editorElement.getScrollTop() -
         component.pixelPositionAfterBlocksForRow(firstRow);
-      expect(minimap.adapter.getScrollTop()).toBeCloseTo(expected, 5);
-      expect(editorElement.pixelPositionForScreenPosition).not.toHaveBeenCalled();
-      expect(component.updateSync).not.toHaveBeenCalled();
+      assert.ok(isCloseTo(minimap.adapter.getScrollTop(), expected, 5));
+      assert.equal(editorElement.pixelPositionForScreenPosition.mock.callCount(), 0);
+      assert.equal(component.updateSync.mock.callCount(), 0);
       decoration.destroy();
       marker.destroy();
     });
@@ -803,11 +832,11 @@ describe("minimap", () => {
       return false;
     }
 
-    beforeEach(async () => {
+    beforeEach(async (t) => {
       styleSheets = [];
       await until(() => minimapElement.isVisible(), "the minimap element to become visible");
       readEditorColor();
-      spyOn(minimapElement, "forceUpdateNow");
+      t.mock.method(minimapElement, "forceUpdateNow", () => {});
     });
 
     afterEach(() => {
@@ -824,8 +853,8 @@ describe("minimap", () => {
       addStyleSheet("lumine-text-editor .editor { color: rgb(12, 34, 56); }");
 
       await null;
-      expect(minimapElement.forceUpdateNow).toHaveBeenCalled();
-      expect(readEditorColor()).toBe("rgb(12, 34, 56)");
+      assert.ok(minimapElement.forceUpdateNow.mock.callCount() > 0);
+      assert.equal(readEditorColor(), "rgb(12, 34, 56)");
     });
 
     it("repaints the canvas in the same task, without waiting for a frame", async () => {
@@ -838,14 +867,14 @@ describe("minimap", () => {
       // At full opacity that color reaches the canvas unpremultiplied, so it can be matched exactly.
       lumine.config.set("minimap.displayCodeHighlights", false);
       lumine.config.set("minimap.textOpacity", 1);
-      minimapElement.forceUpdateNow.and.callThrough();
+      minimapElement.forceUpdateNow.mock.restore();
       await until(() => tokensLayerHasInk(), "the minimap to paint its tokens");
-      expect(tokensLayerHasColor(12, 34, 56)).toBe(false);
+      assert.equal(tokensLayerHasColor(12, 34, 56), false);
 
       addStyleSheet("lumine-text-editor .editor { color: rgb(12, 34, 56); }");
       await null;
 
-      expect(tokensLayerHasColor(12, 34, 56)).toBe(true);
+      assert.equal(tokensLayerHasColor(12, 34, 56), true);
     });
 
     it("redraws once for a burst of style changes", async () => {
@@ -853,8 +882,8 @@ describe("minimap", () => {
       addStyleSheet("lumine-text-editor .editor { color: rgb(65, 43, 21); }");
 
       await null;
-      expect(minimapElement.forceUpdateNow.calls.count()).toBe(1);
-      expect(readEditorColor()).toBe("rgb(65, 43, 21)");
+      assert.equal(minimapElement.forceUpdateNow.mock.callCount(), 1);
+      assert.equal(readEditorColor(), "rgb(65, 43, 21)");
     });
 
     it("leaves the minimaps alone when the new styles move none of its colors", async () => {
@@ -862,7 +891,7 @@ describe("minimap", () => {
       addStyleSheet("lumine-text-editor .some-other-package { color: rgb(12, 34, 56); }");
 
       await null;
-      expect(minimapElement.forceUpdateNow).not.toHaveBeenCalled();
+      assert.equal(minimapElement.forceUpdateNow.mock.callCount(), 0);
     });
 
     it("redraws for a restyle that changes no stylesheet at all", async () => {
@@ -871,26 +900,26 @@ describe("minimap", () => {
       // variable event covers that cascade change alongside ordinary stylesheet changes.
       addStyleSheet('[ui-variant="pure"] lumine-text-editor .editor { color: rgb(12, 34, 56); }');
       await null;
-      expect(minimapElement.forceUpdateNow).not.toHaveBeenCalled();
+      assert.equal(minimapElement.forceUpdateNow.mock.callCount(), 0);
 
       await lumine.themes.updateAppearance(() =>
         document.documentElement.setAttribute("ui-variant", "pure"),
       );
 
-      expect(minimapElement.forceUpdateNow).toHaveBeenCalled();
-      expect(readEditorColor()).toBe("rgb(12, 34, 56)");
+      assert.ok(minimapElement.forceUpdateNow.mock.callCount() > 0);
+      assert.equal(readEditorColor(), "rgb(12, 34, 56)");
     });
   });
 
   describe("configuration", () => {
     it("moves the minimap to the left when displayMinimapOnLeft is enabled", () => {
       lumine.config.set("minimap.displayMinimapOnLeft", true);
-      expect(minimapElement.classList.contains("left")).toBe(true);
-      expect(editorElement.getAttribute("with-minimap")).toBe("left");
+      assert.equal(minimapElement.classList.contains("left"), true);
+      assert.equal(editorElement.getAttribute("with-minimap"), "left");
 
       lumine.config.set("minimap.displayMinimapOnLeft", false);
-      expect(minimapElement.classList.contains("left")).toBe(false);
-      expect(editorElement.getAttribute("with-minimap")).toBe("right");
+      assert.equal(minimapElement.classList.contains("left"), false);
+      assert.equal(editorElement.getAttribute("with-minimap"), "right");
     });
 
     it("applies the character size settings to the minimap metrics", () => {
@@ -898,26 +927,26 @@ describe("minimap", () => {
       lumine.config.set("minimap.charHeight", 4);
       lumine.config.set("minimap.interline", 2);
 
-      expect(minimap.getCharWidth()).toBe(2);
-      expect(minimap.getCharHeight()).toBe(4);
-      expect(minimap.getInterline()).toBe(2);
-      expect(minimap.getLineHeight()).toBe(6);
+      assert.equal(minimap.getCharWidth(), 2);
+      assert.equal(minimap.getCharHeight(), 4);
+      assert.equal(minimap.getInterline(), 2);
+      assert.equal(minimap.getLineHeight(), 6);
     });
 
     it("applies the devicePixelRatioRounding setting", () => {
       lumine.config.set("minimap.devicePixelRatioRounding", false);
-      expect(minimap.getDevicePixelRatio()).toBe(window.devicePixelRatio);
+      assert.equal(minimap.getDevicePixelRatio(), window.devicePixelRatio);
 
       lumine.config.set("minimap.devicePixelRatioRounding", true);
-      expect(minimap.getDevicePixelRatio()).toBe(Math.round(window.devicePixelRatio));
+      assert.equal(minimap.getDevicePixelRatio(), Math.round(window.devicePixelRatio));
     });
 
-    it("emits did-change-config when the character size changes", () => {
-      const changeSpy = jasmine.createSpy("did-change-config");
+    it("emits did-change-config when the character size changes", (t) => {
+      const changeSpy = t.mock.fn();
       minimap.onDidChangeConfig(changeSpy);
 
       lumine.config.set("minimap.charHeight", 5);
-      expect(changeSpy).toHaveBeenCalled();
+      assert.ok(changeSpy.mock.callCount() > 0);
     });
 
     it("applies the configured pixel width and gives the remaining space to the editor", async () => {
@@ -930,7 +959,7 @@ describe("minimap", () => {
         "the narrower fixed minimap width",
       );
       const initialEditorWidth = clientContainerWidth(editorElement.component);
-      expect(minimap.getScreenWidth()).toBe(minimapElement.clientWidth);
+      assert.equal(minimap.getScreenWidth(), minimapElement.clientWidth);
 
       lumine.config.set("minimap.width", 160);
       await until(
@@ -940,8 +969,9 @@ describe("minimap", () => {
             clientContainerWidth(editorElement.component),
         "the wider fixed minimap width",
       );
-      expect(clientContainerWidth(editorElement.component)).toBe(initialEditorWidth - 70);
-      expect(minimapElement.tokensLayer.getSize().width).toBe(
+      assert.equal(clientContainerWidth(editorElement.component), initialEditorWidth - 70);
+      assert.equal(
+        minimapElement.tokensLayer.getSize().width,
         Math.trunc(minimapElement.clientWidth * minimap.getDevicePixelRatio()),
       );
     });
@@ -957,16 +987,16 @@ describe("minimap", () => {
       ]) {
         await editor.update(policy);
         await settle();
-        expect(minimapElement.offsetWidth).toBe(100);
+        assert.equal(minimapElement.offsetWidth, 100);
       }
 
       lumine.config.set("editor.preferredLineLength", 20);
       editor.setText("a long source line ".repeat(100));
       await settle();
-      expect(minimapElement.offsetWidth).toBe(100);
+      assert.equal(minimapElement.offsetWidth, 100);
       editor.setText("short");
       await settle();
-      expect(minimapElement.offsetWidth).toBe(100);
+      assert.equal(minimapElement.offsetWidth, 100);
     });
 
     it("keeps its pixel width when the pane and character size change", async () => {
@@ -975,12 +1005,12 @@ describe("minimap", () => {
       workspaceElement.style.width = "400px";
       lumine.config.set("minimap.charWidth", 0.5);
       await settle();
-      expect(minimapElement.offsetWidth).toBe(100);
+      assert.equal(minimapElement.offsetWidth, 100);
 
       workspaceElement.style.width = "1000px";
       lumine.config.set("minimap.charWidth", 2);
       await settle();
-      expect(minimapElement.offsetWidth).toBe(100);
+      assert.equal(minimapElement.offsetWidth, 100);
     });
   });
 
@@ -1006,40 +1036,40 @@ describe("minimap", () => {
     });
 
     for (const left of [false, true]) {
-      it(`drags the editor-facing edge on the ${left ? "left" : "right"} and saves only the final width`, async () => {
+      it(`drags the editor-facing edge on the ${left ? "left" : "right"} and saves only the final width`, async (t) => {
         lumine.config.set("minimap.displayMinimapOnLeft", left);
         const handle = minimapElement.resizeHandle;
         const bounds = minimapElement.getBoundingClientRect();
         const edge = left ? bounds.right : bounds.left;
         const finalX = edge + (left ? 45 : -45);
-        const layout = spyOn(lumine.workspace, "beginLayoutDrag").and.callThrough();
+        const layout = t.mock.method(lumine.workspace, "beginLayoutDrag");
         pointer(handle, "pointerdown", edge);
-        expect(layout).toHaveBeenCalledTimes(1);
-        const dispose = spyOn(layout.calls.mostRecent().returnValue, "dispose").and.callThrough();
+        assert.equal(layout.mock.callCount(), 1);
+        const dispose = t.mock.method(layout.mock.calls.at(-1).result, "dispose");
         pointer(document, "pointermove", finalX);
         await until(() => minimapElement.offsetWidth === 165, "the dragged minimap width");
-        expect(lumine.config.get("minimap.width")).toBe(120);
-        expect(handle.getAttribute("aria-valuenow")).toBe("165");
+        assert.equal(lumine.config.get("minimap.width"), 120);
+        assert.equal(handle.getAttribute("aria-valuenow"), "165");
 
         pointer(document, "pointerup", finalX, 0);
-        expect(lumine.config.get("minimap.width")).toBe(165);
-        expect(minimapElement.widthResize).toBeNull();
-        expect(dispose).toHaveBeenCalledTimes(1);
+        assert.equal(lumine.config.get("minimap.width"), 165);
+        assert.equal(minimapElement.widthResize, null);
+        assert.equal(dispose.mock.callCount(), 1);
       });
 
       it(`resizes the ${left ? "left" : "right"} minimap with the focused separator`, () => {
         lumine.config.set("minimap.displayMinimapOnLeft", left);
         const handle = minimapElement.resizeHandle;
-        expect(handle.getAttribute("role")).toBe("separator");
-        expect(handle.getAttribute("aria-orientation")).toBe("vertical");
+        assert.equal(handle.getAttribute("role"), "separator");
+        assert.equal(handle.getAttribute("aria-orientation"), "vertical");
         handle.dispatchEvent(
           new KeyboardEvent("keydown", {
             bubbles: true,
             key: left ? "ArrowRight" : "ArrowLeft",
           }),
         );
-        expect(lumine.config.get("minimap.width")).toBe(130);
-        expect(handle.getAttribute("aria-valuenow")).toBe("130");
+        assert.equal(lumine.config.get("minimap.width"), 130);
+        assert.equal(handle.getAttribute("aria-valuenow"), "130");
       });
     }
 
@@ -1050,12 +1080,12 @@ describe("minimap", () => {
       "destroy",
       "detach",
     ]) {
-      it(`restores the saved width and releases the resize session on ${cancellation}`, async () => {
+      it(`restores the saved width and releases the resize session on ${cancellation}`, async (t) => {
         const handle = minimapElement.resizeHandle;
         const edge = minimapElement.getBoundingClientRect().left;
-        const layout = spyOn(lumine.workspace, "beginLayoutDrag").and.callThrough();
+        const layout = t.mock.method(lumine.workspace, "beginLayoutDrag");
         pointer(handle, "pointerdown", edge);
-        const dispose = spyOn(layout.calls.mostRecent().returnValue, "dispose").and.callThrough();
+        const dispose = t.mock.method(layout.mock.calls.at(-1).result, "dispose");
         pointer(document, "pointermove", edge - 45);
         await until(() => minimapElement.offsetWidth === 165, "the transient resize");
 
@@ -1065,14 +1095,14 @@ describe("minimap", () => {
         else if (cancellation === "detach") minimapElement.detach();
         else pointer(cancellation === "pointercancel" ? document : handle, cancellation, edge, 0);
 
-        expect(lumine.config.get("minimap.width")).toBe(120);
-        expect(handle.getAttribute("aria-valuenow")).toBe("120");
-        expect(minimapElement.widthResize).toBeNull();
-        expect(dispose).toHaveBeenCalledTimes(1);
+        assert.equal(lumine.config.get("minimap.width"), 120);
+        assert.equal(handle.getAttribute("aria-valuenow"), "120");
+        assert.equal(minimapElement.widthResize, null);
+        assert.equal(dispose.mock.callCount(), 1);
         pointer(document, "pointermove", edge - 80);
         pointer(document, "pointerup", edge - 80, 0);
         await settle();
-        expect(lumine.config.get("minimap.width")).toBe(120);
+        assert.equal(lumine.config.get("minimap.width"), 120);
       });
     }
 
@@ -1086,7 +1116,7 @@ describe("minimap", () => {
       const maximum = editorElement.getBoundingClientRect().width - 40;
       await until(() => minimapElement.offsetWidth === maximum, "the maximum drag width");
       pointer(document, "pointerup", edge - 10000, 0);
-      expect(lumine.config.get("minimap.width")).toBe(maximum);
+      assert.equal(lumine.config.get("minimap.width"), maximum);
     });
   });
 
@@ -1136,10 +1166,10 @@ describe("minimap", () => {
         getItems: () => [{ row: 2 }, { row: 5, end: 7 }],
       });
 
-      expect(markerCanvasRows()).toEqual([2, 5, 6, 7]);
+      assert.deepEqual(markerCanvasRows(), [2, 5, 6, 7]);
     });
 
-    it("paints the newest markers in their publishing frame without copying the token canvas", async () => {
+    it("paints the newest markers in their publishing frame without copying the token canvas", async (t) => {
       let layer;
       let row = 2;
       await registerLayer({
@@ -1149,60 +1179,69 @@ describe("minimap", () => {
       });
       await settle();
       minimapElement.forceUpdateNow();
-      minimapElement.drawLines.calls.reset();
-      spyOn(minimapElement.tokensLayer, "copyToOffscreen").and.callThrough();
-      spyOn(minimapElement.markers, "draw").and.callThrough();
-      spyOn(minimapElement, "requestUpdate").and.callThrough();
-      spyOn(minimapElement, "isVisible").and.throwError("No layout read in the paint phase");
+      minimapElement.drawLines.mock.resetCalls();
+      t.mock.method(minimapElement.tokensLayer, "copyToOffscreen");
+      t.mock.method(minimapElement.markers, "draw");
+      t.mock.method(minimapElement, "requestUpdate");
+      t.mock.method(minimapElement, "isVisible", () => {
+        throw new Error("No layout read in the paint phase");
+      });
 
       row = 5;
       layer.update();
       row = 9;
       layer.update();
-      expect(minimapElement.markers.draw).not.toHaveBeenCalled();
+      assert.equal(minimapElement.markers.draw.mock.callCount(), 0);
       lumine.views.performDocumentUpdate();
 
-      expect(markerCanvasRows()).toEqual([9]);
-      expect(minimapElement.markers.draw).toHaveBeenCalledTimes(1);
-      expect(minimapElement.pendingMarkerUpdate).toBeNull();
-      expect(minimapElement.requestUpdate).not.toHaveBeenCalled();
-      expect(minimapElement.drawLines).not.toHaveBeenCalled();
-      expect(minimapElement.tokensLayer.copyToOffscreen).not.toHaveBeenCalled();
+      assert.deepEqual(markerCanvasRows(), [9]);
+      assert.equal(minimapElement.markers.draw.mock.callCount(), 1);
+      assert.equal(minimapElement.pendingMarkerUpdate, null);
+      assert.equal(minimapElement.requestUpdate.mock.callCount(), 0);
+      assert.equal(minimapElement.drawLines.mock.callCount(), 0);
+      assert.equal(minimapElement.tokensLayer.copyToOffscreen.mock.callCount(), 0);
     });
 
-    it("keeps a marker-only paint on the token origin until the next scroll frame", async () => {
+    it("keeps a marker-only paint on the token origin until the next scroll frame", async (t) => {
       await registerLayer({ name: "speclayer", getItems: () => [{ row: 2 }] });
       await settle();
       minimapElement.forceUpdateNow();
       const firstRow = minimapElement.offscreenFirstRow;
       const lastRow = minimapElement.offscreenLastRow;
-      spyOn(minimap, "getFirstVisibleScreenRow").and.returnValue(firstRow + 10);
-      spyOn(minimap, "getLastVisibleScreenRow").and.returnValue(lastRow + 10);
-      const draw = spyOn(minimapElement, "drawMarkers").and.callThrough();
+      const shiftedFirstRow = firstRow + 10;
+      t.mock.method(minimap, "getFirstVisibleScreenRow", () => shiftedFirstRow);
+      const shiftedLastRow = lastRow + 10;
+      t.mock.method(minimap, "getLastVisibleScreenRow", () => shiftedLastRow);
+      const draw = t.mock.method(minimapElement, "drawMarkers");
 
       minimapElement.requestMarkerUpdate();
       lumine.views.performDocumentUpdate();
 
-      expect(draw).toHaveBeenCalledWith(firstRow, lastRow, minimap.getLineHeight());
-      expect(minimapElement.offscreenFirstRow).toBe(firstRow);
+      assert.ok(
+        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+          draw.mock.calls,
+          [firstRow, lastRow, minimap.getLineHeight()],
+        ),
+      );
+      assert.equal(minimapElement.offscreenFirstRow, firstRow);
     });
 
     for (const lifecycle of ["disconnectedCallback", "adoptedCallback", "destroy"]) {
-      it(`cancels a queued marker paint on ${lifecycle}`, async () => {
+      it(`cancels a queued marker paint on ${lifecycle}`, async (t) => {
         await registerLayer({ name: "speclayer", getItems: () => [{ row: 2 }] });
         await settle();
         const { Disposable } = require("lumine");
         let read, paint;
-        const cancelPaint = jasmine.createSpy("cancelPaint");
-        spyOn(lumine.views, "readDocument").and.callFake((callback) => {
+        const cancelPaint = t.mock.fn();
+        t.mock.method(lumine.views, "readDocument", (callback) => {
           read = callback;
           return new Disposable();
         });
-        spyOn(lumine.views, "updateDocument").and.callFake((callback) => {
+        t.mock.method(lumine.views, "updateDocument", (callback) => {
           paint = callback;
           return new Disposable(cancelPaint);
         });
-        const draw = spyOn(minimapElement.markers, "draw");
+        const draw = t.mock.method(minimapElement.markers, "draw", () => {});
         minimapElement.requestMarkerUpdate();
         read();
 
@@ -1210,30 +1249,30 @@ describe("minimap", () => {
         // A callback copied out of the writer queue before disposal stays inert.
         paint();
 
-        expect(cancelPaint).toHaveBeenCalledTimes(1);
-        expect(minimapElement.pendingMarkerUpdate).toBeNull();
-        expect(draw).not.toHaveBeenCalled();
+        assert.equal(cancelPaint.mock.callCount(), 1);
+        assert.equal(minimapElement.pendingMarkerUpdate, null);
+        assert.equal(draw.mock.callCount(), 0);
       });
     }
 
-    it("does not schedule a marker write after destruction cancels its read", async () => {
+    it("does not schedule a marker write after destruction cancels its read", async (t) => {
       await registerLayer({ name: "speclayer", getItems: () => [{ row: 2 }] });
       await settle();
       const { Disposable } = require("lumine");
       let read;
-      spyOn(lumine.views, "readDocument").and.callFake((callback) => {
+      t.mock.method(lumine.views, "readDocument", (callback) => {
         read = callback;
         return new Disposable();
       });
-      spyOn(lumine.views, "updateDocument");
+      t.mock.method(lumine.views, "updateDocument", () => {});
       minimapElement.requestMarkerUpdate();
 
       minimapElement.destroy();
-      const writes = lumine.views.updateDocument.calls.count();
+      const writes = lumine.views.updateDocument.mock.callCount();
       read();
 
-      expect(lumine.views.updateDocument.calls.count()).toBe(writes);
-      expect(minimapElement.pendingMarkerUpdate).toBeNull();
+      assert.equal(lumine.views.updateDocument.mock.callCount(), writes);
+      assert.equal(minimapElement.pendingMarkerUpdate, null);
     });
 
     // The whole point of the contract: rows, not text-buffer markers.
@@ -1242,7 +1281,7 @@ describe("minimap", () => {
 
       await registerLayer({ name: "speclayer", getItems: () => [{ row: 2 }] });
 
-      expect(editor.getMarkerCount()).toBe(before);
+      assert.equal(editor.getMarkerCount(), before);
     });
 
     it("moves a marker when a fold moves its screen row", async () => {
@@ -1250,7 +1289,7 @@ describe("minimap", () => {
         name: "speclayer",
         getItems: ({ editor: e }) => [{ row: e.screenRowForBufferRow(20) }],
       });
-      expect(markerCanvasRows()).toEqual([20]);
+      assert.deepEqual(markerCanvasRows(), [20]);
 
       editor.foldBufferRange([
         [1, 0],
@@ -1259,51 +1298,52 @@ describe("minimap", () => {
       lumine.views.performDocumentUpdate();
       await until(() => markerCanvasRows()[0] !== 20, "the marker to follow the fold");
 
-      expect(markerCanvasRows()).toEqual([editor.screenRowForBufferRow(20)]);
+      assert.deepEqual(markerCanvasRows(), [editor.screenRowForBufferRow(20)]);
     });
 
-    it("follows the marker hub's global layer lifecycle", async () => {
+    it("follows the marker hub's global layer lifecycle", async (t) => {
       let row = 2;
-      const getItems = jasmine.createSpy("getItems").and.callFake(() => [{ row }]);
+      const getItems = t.mock.fn(() => [{ row }]);
       await registerLayer({ name: "speclayer", getItems });
-      expect(markerCanvasRows()).toEqual([2]);
+      assert.deepEqual(markerCanvasRows(), [2]);
 
       lumine.config.set("marker.disabledLayers", ["speclayer"]);
       await until(() => markerCanvasRows().length === 0, "the disabled layer to clear");
-      expect(markerCanvasRows()).toEqual([]);
-      expect([...mainModule.markerLayers.enabledLayersFor(editor)]).toEqual([]);
-      const computes = getItems.calls.count();
+      assert.deepEqual(markerCanvasRows(), []);
+      assert.deepEqual([...mainModule.markerLayers.enabledLayersFor(editor)], []);
+      const computes = getItems.mock.callCount();
       row = 5;
       editor.setCursorBufferPosition([1, 0]);
       lumine.views.performDocumentUpdate();
-      expect(getItems.calls.count()).toBe(computes);
+      assert.equal(getItems.mock.callCount(), computes);
 
       lumine.config.set("marker.disabledLayers", []);
       lumine.views.performDocumentUpdate();
       await until(() => markerCanvasRows()[0] === 5, "the re-enabled layer to refresh");
-      expect(getItems.calls.count()).toBeGreaterThan(computes);
-      expect(markerCanvasRows()).toEqual([5]);
+      assert.ok(getItems.mock.callCount() > computes);
+      assert.deepEqual(markerCanvasRows(), [5]);
     });
 
-    it("applies the renderer threshold without changing the hub's items", async () => {
+    it("applies the renderer threshold without changing the hub's items", async (t) => {
       lumine.config.set("minimap.specThreshold", 1);
-      const getItems = jasmine.createSpy("getItems").and.returnValue([{ row: 2 }, { row: 5 }]);
+      const providedItems = [{ row: 2 }, { row: 5 }];
+      const getItems = t.mock.fn(() => providedItems);
       await registerLayer({
         name: "speclayer",
         threshold: "minimap.specThreshold",
         expectNothing: true,
         getItems,
       });
-      expect(markerCanvasRows()).toEqual([]);
+      assert.deepEqual(markerCanvasRows(), []);
       const layer = [...mainModule.markerLayers.enabledLayersFor(editor)];
-      expect(layer).toEqual([]);
-      const computes = getItems.calls.count();
+      assert.deepEqual(layer, []);
+      const computes = getItems.mock.callCount();
 
       lumine.config.set("minimap.thresholdScale", 2);
       await until(() => markerCanvasRows().length === 2, "the threshold to show the layer");
-      expect(markerCanvasRows()).toEqual([2, 5]);
-      expect([...mainModule.markerLayers.enabledLayersFor(editor)][0].items.length).toBe(2);
-      expect(getItems.calls.count()).toBe(computes);
+      assert.deepEqual(markerCanvasRows(), [2, 5]);
+      assert.equal([...mainModule.markerLayers.enabledLayersFor(editor)][0].items.length, 2);
+      assert.equal(getItems.mock.callCount(), computes);
     });
 
     it("stops drawing when the layer is unregistered", async () => {

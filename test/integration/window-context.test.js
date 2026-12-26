@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("minimap in editor windows", () => {
   // Processing fixtures use a real grammar; None deliberately disables this package.
   beforeEach(async () => {
@@ -5,8 +7,7 @@ describe("minimap in editor windows", () => {
   });
 
   beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     lumine.config.set("minimap.redrawDelay", 0);
     await lumine.packages.activatePackage("minimap");
   });
@@ -14,7 +15,7 @@ describe("minimap in editor windows", () => {
     await lumine.packages.deactivatePackage("minimap");
     await lumine.workspace.discardEditorWindows();
   });
-  it("keeps its model and binds frames, pixels and drag events to the new document", async () => {
+  it("keeps its model and binds frames, pixels and drag events to the new document", async (t) => {
     const editor = await lumine.workspace.open();
     editor.setText("alpha\n".repeat(100));
     await conditionPromise(() => !!editor.getElement().querySelector("lumine-text-editor-minimap"));
@@ -22,7 +23,7 @@ describe("minimap in editor windows", () => {
     const model = view.getModel();
     await conditionPromise(() => !view.paintFrame.pending && !model.flushFrame.pending);
     const staleFrames = [];
-    const oldFrame = spyOn(window, "requestAnimationFrame").and.callFake((callback) => {
+    const oldFrame = t.mock.method(window, "requestAnimationFrame", (callback) => {
       staleFrames.push(callback);
       return -staleFrames.length;
     });
@@ -30,30 +31,30 @@ describe("minimap in editor windows", () => {
     view.requestUpdate();
     model.requestFlushChanges();
     model.requestFlushChanges();
-    expect(staleFrames.length).toBe(2);
-    oldFrame.and.callThrough();
+    assert.equal(staleFrames.length, 2);
+    oldFrame.mock.restore();
 
     const extra = await lumine.workspace.detachItem(editor, { show: true });
     const nativeWindow = extra.getDocument().defaultView;
-    expect(editor.getElement().querySelector("lumine-text-editor-minimap")).toBe(view);
-    expect(view.getModel()).toBe(model);
-    expect(view.ownerDocument).toBe(extra.getDocument());
-    spyOnProperty(nativeWindow, "devicePixelRatio", "get").and.returnValue(1.25);
+    assert.equal(editor.getElement().querySelector("lumine-text-editor-minimap"), view);
+    assert.equal(view.getModel(), model);
+    assert.equal(view.ownerDocument, extra.getDocument());
+    t.mock.getter(nativeWindow, "devicePixelRatio", () => 1.25);
     model.setDevicePixelRatioRounding(false);
-    expect(model.getDevicePixelRatio()).toBe(1.25);
+    assert.equal(model.getDevicePixelRatio(), 1.25);
     await conditionPromise(() => !view.paintFrame.pending && !model.flushFrame.pending);
-    const paint = spyOn(view, "update").and.callThrough();
-    const flush = spyOn(model, "flushChanges").and.callThrough();
+    const paint = t.mock.method(view, "update");
+    const flush = t.mock.method(model, "flushChanges");
     for (const callback of staleFrames) callback(0);
-    expect(paint).not.toHaveBeenCalled();
-    expect(flush).not.toHaveBeenCalled();
+    assert.equal(paint.mock.callCount(), 0);
+    assert.equal(flush.mock.callCount(), 0);
 
-    const frame = spyOn(nativeWindow, "requestAnimationFrame").and.callThrough();
+    const frame = t.mock.method(nativeWindow, "requestAnimationFrame");
     view.requestForcedUpdate();
     view.requestUpdate();
     model.requestFlushChanges();
     model.requestFlushChanges();
-    expect(frame).toHaveBeenCalledTimes(2);
+    assert.equal(frame.mock.callCount(), 2);
     const resizeEdge = view.getBoundingClientRect().left;
     const initialWidth = lumine.config.get("minimap.width");
     const resizePointer = (target, type, x, buttons = 1) =>
@@ -69,25 +70,25 @@ describe("minimap in editor windows", () => {
         }),
       );
     resizePointer(view.resizeHandle, "pointerdown", resizeEdge);
-    frame.calls.reset();
+    frame.mock.resetCalls();
     resizePointer(extra.getDocument(), "pointermove", resizeEdge - 10);
     resizePointer(extra.getDocument(), "pointermove", resizeEdge - 20);
-    expect(frame).toHaveBeenCalledTimes(1);
+    assert.equal(frame.mock.callCount(), 1);
     await conditionPromise(() => view.offsetWidth === initialWidth + 20);
-    expect(lumine.config.get("minimap.width")).toBe(initialWidth);
+    assert.equal(lumine.config.get("minimap.width"), initialWidth);
     resizePointer(extra.getDocument(), "pointerup", resizeEdge - 20, 0);
-    expect(lumine.config.get("minimap.width")).toBe(initialWidth + 20);
-    expect(view.widthResize).toBeNull();
-    const drag = spyOn(view, "drag");
+    assert.equal(lumine.config.get("minimap.width"), initialWidth + 20);
+    assert.equal(view.widthResize, null);
+    const drag = t.mock.method(view, "drag", () => {});
     view.startDrag({ y: 10, isLeftMouse: true });
     extra
       .getDocument()
       .body.dispatchEvent(new nativeWindow.MouseEvent("mousemove", { clientY: 20, buttons: 1 }));
-    expect(drag).toHaveBeenCalled();
+    assert.ok(drag.mock.callCount() > 0);
     extra.getDocument().body.dispatchEvent(new nativeWindow.MouseEvent("mouseup"));
-    expect(view.dragSubscription).toBeNull();
+    assert.equal(view.dragSubscription, null);
     await lumine.workspace.attachWindow(extra);
-    expect(view.ownerDocument).toBe(document);
-    expect(view.attached).toBe(true);
+    assert.equal(view.ownerDocument, document);
+    assert.equal(view.attached, true);
   });
 });

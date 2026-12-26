@@ -53,20 +53,10 @@ module.exports = [
     },
   },
   {
-    // Jasmine specs run in the editor's test runner with its fake-clock helper.
-    files: ["spec/**", "**/*-spec.js"],
+    files: ["test/integration/**"],
     languageOptions: {
       sourceType: "commonjs",
-      globals: {
-        ...globals.jasmine,
-        advanceClock: "readonly",
-        // Waiting primitives injected onto `window` by the editor's spec harness.
-        conditionPromise: "readonly",
-        emitterEventPromise: "readonly",
-        flushMicrotasks: "readonly",
-        timeoutPromise: "readonly",
-        waitForFrames: "readonly",
-      },
+      globals: { conditionPromise: "readonly", flushMicrotasks: "readonly" },
     },
     rules: {
       "n/no-missing-require": "off",

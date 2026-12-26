@@ -1,14 +1,16 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("minimap with no grammar", () => {
   let editor, main;
   beforeEach(async () => {
     await lumine.packages.activatePackage("language-text");
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     lumine.config.set("minimap.autoToggle", true);
     editor = await lumine.workspace.open();
     editor.setGrammar(lumine.grammars.nullGrammar);
-    main = (await lumine.packages.activatePackage(path.join(__dirname, ".."))).mainModule;
+    main = (await lumine.packages.activatePackage(path.join(__dirname, "../.."))).mainModule;
     await flushMicrotasks();
   });
   afterEach(async () => {
@@ -18,17 +20,17 @@ describe("minimap with no grammar", () => {
   });
 
   it("does not create a model, frees an existing model and recreates only on resume", () => {
-    expect(main.minimapForEditor(editor)).toBeUndefined();
-    expect(main.editorsMinimaps.has(editor)).toBe(false);
+    assert.equal(main.minimapForEditor(editor), undefined);
+    assert.equal(main.editorsMinimaps.has(editor), false);
     const grammar = lumine.grammars.grammarForScopeName("text.plain");
     editor.setGrammar(grammar);
     const model = main.editorsMinimaps.get(editor);
-    expect(model).toBeDefined();
+    assert.notEqual(model, undefined);
     editor.setGrammar(lumine.grammars.nullGrammar);
-    expect(model.destroyed).toBe(true);
-    expect(main.editorsMinimaps.has(editor)).toBe(false);
-    expect(editor.getElement().querySelector("lumine-text-editor-minimap")).toBeNull();
+    assert.equal(model.destroyed, true);
+    assert.equal(main.editorsMinimaps.has(editor), false);
+    assert.equal(editor.getElement().querySelector("lumine-text-editor-minimap"), null);
     editor.setGrammar(grammar);
-    expect(main.editorsMinimaps.get(editor)).not.toBe(model);
+    assert.notEqual(main.editorsMinimaps.get(editor), model);
   });
 });

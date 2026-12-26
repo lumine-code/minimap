@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("Minimap computed CSS colors", () => {
@@ -8,10 +10,10 @@ describe("Minimap computed CSS colors", () => {
 
   let main, editor, minimap, view, styles, styleReader, workspace, previousWidth, previousHeight;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      spyOn(lumine.shell, method).and.returnValue(Promise.resolve());
-    spyOn(lumine.application, "openWindow").and.returnValue(Promise.resolve());
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     lumine.config.set("minimap.autoToggle", false);
     lumine.config.set("minimap.textOpacity", 0.5);
     const pack = await lumine.packages.activatePackage("minimap");
@@ -25,7 +27,7 @@ describe("Minimap computed CSS colors", () => {
     previousHeight = workspace.style.height;
     workspace.style.width = "800px";
     workspace.style.height = "400px";
-    jasmine.attachToDOM(workspace);
+    globalThis.attachToDOM(workspace);
     for (let frame = 0; frame < 3; frame++)
       await new Promise((resolve) => requestAnimationFrame(resolve));
     minimap = main.minimapForEditor(editor);
@@ -57,23 +59,23 @@ describe("Minimap computed CSS colors", () => {
     );
     styleReader.invalidateDOMStylesCache();
     const computed = styleReader.retrieveStyleFromDom([".editor"], "color", editor.element);
-    expect(computed).not.toBe("");
-    expect(minimap.getScreenHeight()).toBeGreaterThan(0);
-    expect(editor.tokensForScreenRow(0).length).toBeGreaterThan(0);
+    assert.notEqual(computed, "");
+    assert.ok(minimap.getScreenHeight() > 0);
+    assert.ok(editor.tokensForScreenRow(0).length > 0);
     view.updateCanvas();
-    expect(Array.from(view.tokensLayer.context.getImageData(0, 0, 1, 1).data)).toEqual(expected);
+    assert.deepEqual(Array.from(view.tokensLayer.context.getImageData(0, 0, 1, 1).data), expected);
     return computed;
   }
 
   it("keeps ordinary RGB colors and the configured text opacity", () => {
-    expect(draw("rgb(255, 0, 0)", [255, 0, 0, 128])).toMatch(/^rgb\(/);
+    assert.match(draw("rgb(255, 0, 0)", [255, 0, 0, 128]), /^rgb\(/);
   });
 
   it("draws a native color(srgb) computed color with the configured opacity", () => {
-    expect(draw("color(srgb 0 1 0)", [0, 255, 0, 128])).toMatch(/^color\(srgb/);
+    assert.match(draw("color(srgb 0 1 0)", [0, 255, 0, 128]), /^color\(srgb/);
   });
 
   it("draws the native computed value of a relative HSL color", () => {
-    expect(draw("hsl(from rgb(0, 0, 255) h s l)", [0, 0, 255, 128])).toMatch(/^color\(srgb/);
+    assert.match(draw("hsl(from rgb(0, 0, 255) h s l)", [0, 0, 255, 128]), /^color\(srgb/);
   });
 });
