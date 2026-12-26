@@ -45,14 +45,14 @@ describe("minimap token raster cache", () => {
     cache.draw(context, 128, 384, 0, 2048, 8, () => {});
     assert.ok(cache.bytes <= 16 * 1024 * 1024);
     assert.equal(cache.tiles.size, 2);
-    assert.ok(first.width === 0);
+    assert.equal(first.width, 0);
     cache.clear();
-    assert.ok(cache.bytes === 0);
+    assert.equal(cache.bytes, 0);
   });
 
   it("retains direct drawing for fractional row pixels", () => {
     assert.equal(cache.draw(context, 0, 20, 0, 16, 2.5, paint), false);
     assert.equal(paint.mock.callCount(), 0);
-    assert.ok(cache.tiles.size === 0);
+    assert.equal(cache.tiles.size, 0);
   });
 });

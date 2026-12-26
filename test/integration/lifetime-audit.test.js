@@ -140,7 +140,7 @@ describe("Minimap runtime lifetime audit", () => {
     const returned = main.minimapForEditor(editor);
     if (returned) returned.destroy();
     assert.equal(returned, undefined);
-    assert.ok((main.editorsMinimaps?.size ?? 0) === 0);
+    assert.equal(main.editorsMinimaps?.size ?? 0, 0);
   });
   it("applies the configured opacity to an actual computed rgba theme color", () => {
     leases.push(
@@ -224,7 +224,7 @@ describe("Minimap runtime lifetime audit", () => {
     });
     try {
       copied(editor.getGrammar());
-      assert.ok(registrations.length === 0);
+      assert.equal(registrations.length, 0);
     } finally {
       for (const registration of registrations) registration.dispose();
     }
@@ -244,7 +244,7 @@ describe("Minimap style probe ownership", () => {
     reader.retrieveStyleFromDom(["controlled.second"], "color", second, false);
     assert.equal(reader.dummyNode, oldProbe);
     assert.equal(oldProbe.parentNode, second);
-    assert.ok(first.childElementCount === 0);
+    assert.equal(first.childElementCount, 0);
     assert.equal(second.childElementCount, 1);
   });
 });
