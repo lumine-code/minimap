@@ -1,5 +1,7 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("marker viewport index", () => {
-  const candidateItemsInRange = require("../lib/marker-range-index");
+  const candidateItemsInRange = require("../../lib/marker-range-index");
   const scan = (items, first, last) =>
     items.filter((item) => !((item.end ?? item.row) < first || item.row > last));
   const itemsInRange = (items, first, last) =>
@@ -21,19 +23,19 @@ describe("marker viewport index", () => {
     ]) {
       const visible = itemsInRange(items, first, last);
       const expected = scan(items, first, last);
-      expect(visible).toEqual(expected);
-      visible.forEach((item, index) => expect(item).toBe(expected[index]));
+      assert.deepEqual(visible, expected);
+      visible.forEach((item, index) => assert.equal(item, expected[index]));
     }
   });
 
   it("uses the replacement snapshot when the provider changes its results", () => {
     const first = Array.from({ length: 1024 }, (_, row) => ({ row }));
     for (let count = 0; count < 3; count++) {
-      expect(itemsInRange(first, 0, 1)).toEqual([{ row: 0 }, { row: 1 }]);
+      assert.deepEqual(itemsInRange(first, 0, 1), [{ row: 0 }, { row: 1 }]);
     }
     const next = first.map((item) => ({ row: item.row + 100 }));
-    expect(itemsInRange(next, 0, 1)).toEqual([]);
-    expect(itemsInRange(next, 0, 1)).toEqual([]);
+    assert.deepEqual(itemsInRange(next, 0, 1), []);
+    assert.deepEqual(itemsInRange(next, 0, 1), []);
   });
 
   it("skips offscreen item reads on repeated viewport movement", () => {
@@ -47,35 +49,35 @@ describe("marker viewport index", () => {
     itemsInRange(items, 5000, 5010);
     itemsInRange(items, 5001, 5011);
     reads = 0;
-    expect(itemsInRange(items, 5002, 5012)).toEqual(scan(items.slice(5002, 5013), 5002, 5012));
-    expect(reads).toBeLessThan(400);
+    assert.deepEqual(itemsInRange(items, 5002, 5012), scan(items.slice(5002, 5013), 5002, 5012));
+    assert.ok(reads < 400);
   });
 
   it("leaves small and newly published snapshots on the ordinary draw path", () => {
     const small = [{ row: 1 }, { row: 3 }];
     const large = Array.from({ length: 1024 }, (_, row) => ({ row }));
 
-    expect(candidateItemsInRange(small, 1, 1)).toBe(small);
-    expect(candidateItemsInRange(large, 500, 510)).toBe(large);
-    expect(candidateItemsInRange(large, 500, 510).length).toBeLessThan(large.length);
+    assert.equal(candidateItemsInRange(small, 1, 1), small);
+    assert.equal(candidateItemsInRange(large, 500, 510), large);
+    assert.ok(candidateItemsInRange(large, 500, 510).length < large.length);
   });
 
   it("visits every overlapping item in order when all of them cover the viewport", () => {
     const items = Array.from({ length: 1024 }, (_, row) => ({ row, end: 5000 }));
 
     for (let read = 0; read < 3; read++) {
-      expect(candidateItemsInRange(items, 2000, 2500)).toBe(items);
+      assert.equal(candidateItemsInRange(items, 2000, 2500), items);
       const visible = itemsInRange(items, 2000, 2500);
-      expect(visible).toEqual(items);
-      visible.forEach((item, index) => expect(item).toBe(items[index]));
+      assert.deepEqual(visible, items);
+      visible.forEach((item, index) => assert.equal(item, items[index]));
     }
   });
 
   it("avoids copying a dense layer when only a few blocks are offscreen", () => {
     const items = Array.from({ length: 1024 }, (_, row) => ({ row: row < 128 ? 3000 : 5 }));
     for (let read = 0; read < 3; read++) {
-      expect(candidateItemsInRange(items, 0, 10)).toBe(items);
-      expect(itemsInRange(items, 0, 10)).toEqual(items.slice(128));
+      assert.equal(candidateItemsInRange(items, 0, 10), items);
+      assert.deepEqual(itemsInRange(items, 0, 10), items.slice(128));
     }
   });
 });
