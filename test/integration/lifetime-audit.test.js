@@ -205,6 +205,31 @@ describe("Minimap runtime lifetime audit", () => {
     assert.equal(subscription.dispose.mock.callCount(), 1);
     assert.equal(registry.destroyed, false);
   });
+  it("publishes one complete set of dimensions when a grammar loses its scoped settings", (t) => {
+    let changeGrammar;
+    const subscribe = editor.onDidChangeGrammar.bind(editor);
+    t.mock.method(editor, "onDidChangeGrammar", (callback) => {
+      changeGrammar = callback;
+      return subscribe(callback);
+    });
+    const minimap = new model.constructor({ textEditor: editor });
+    const snapshots = [];
+    try {
+      const read = lumine.config.get.bind(lumine.config);
+      t.mock.method(lumine.config, "get", (key, ...args) =>
+        key?.startsWith("minimap.") ? undefined : read(key, ...args),
+      );
+      minimap.onDidChangeConfig(() => {
+        snapshots.push([minimap.getCharWidth(), minimap.getCharHeight(), minimap.getInterline()]);
+      });
+      changeGrammar(editor.getGrammar());
+      assert.deepEqual(snapshots, [[1, 2, 1]]);
+      assert.ok(Number.isFinite(minimap.measureViewport().visibleAreaHeight));
+    } finally {
+      minimap.destroy();
+    }
+  });
+
   it("does not recreate native configuration subscriptions through a copied retired grammar callback", (t) => {
     model.destroy();
     let copied;
@@ -213,11 +238,11 @@ describe("Minimap runtime lifetime audit", () => {
       copied = callback;
       return subscribe(callback);
     });
-    const replacement = main.minimapForEditor(editor);
+    const replacement = new model.constructor({ textEditor: editor });
     replacement.destroy();
     const registrations = [];
-    const observe = lumine.config.observe.bind(lumine.config);
-    t.mock.method(lumine.config, "observe", (...args) => {
+    const observe = lumine.config.onDidChange.bind(lumine.config);
+    t.mock.method(lumine.config, "onDidChange", (...args) => {
       const registration = observe(...args);
       registrations.push(registration);
       return registration;

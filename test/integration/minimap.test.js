@@ -1088,6 +1088,24 @@ describe("minimap", () => {
       assert.equal(minimap.getLineHeight(), 6);
     });
 
+    it("keeps fractional overrides and restores configured dimensions for invalid sizes", () => {
+      lumine.config.set("minimap.charWidth", 2);
+      lumine.config.set("minimap.charHeight", 4);
+      lumine.config.set("minimap.interline", 1);
+      minimap.setCharWidth(0.5);
+      minimap.setCharHeight(0.5);
+      minimap.setInterline(0.5);
+      assert.equal(minimap.getCharWidth(), 0.5);
+      assert.equal(minimap.getLineHeight(), 1);
+      assert.doesNotThrow(() => minimapElement.forceUpdateNow());
+      minimap.setCharWidth(NaN);
+      minimap.setCharHeight(0);
+      minimap.setInterline(-1);
+      assert.equal(minimap.getCharWidth(), 2);
+      assert.equal(minimap.getLineHeight(), 5);
+      assert.doesNotThrow(() => minimapElement.forceUpdateNow());
+    });
+
     it("applies the devicePixelRatioRounding setting", () => {
       lumine.config.set("minimap.devicePixelRatioRounding", false);
       assert.equal(minimap.getDevicePixelRatio(), window.devicePixelRatio);
