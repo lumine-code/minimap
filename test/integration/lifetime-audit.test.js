@@ -132,6 +132,104 @@ describe("Minimap runtime lifetime audit", () => {
     assert.equal(disconnect.mock.callCount(), 0);
     assert.notEqual(view.destroyed, true);
   });
+  describe("drag ownership", () => {
+    const mouse = (target, type, button, buttons, clientY) =>
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, button, buttons, clientY }));
+    const touch = (target, type, points) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "changedTouches", {
+        value: points.map(([identifier, y]) => ({ identifier, clientY: y, pageY: y })),
+      });
+      target.dispatchEvent(event);
+    };
+    it("stops a lost release instead of treating a later hover as a drag", (t) => {
+      const scroll = t.mock.method(view, "scrollEditorToOffset", () => {});
+      mouse(view.visibleArea, "mousedown", 0, 1, 15);
+      mouse(document.body, "mousemove", 0, 0, 31);
+      assert.equal(scroll.mock.callCount(), 0);
+      assert.ok(!view.dragSubscription);
+      mouse(document.body, "mousemove", 0, 1, 70);
+      assert.equal(scroll.mock.callCount(), 0);
+    });
+    for (const [button, mask] of [
+      [0, 1],
+      [1, 4],
+    ]) {
+      it("finishes button " + button + " only on its own release, even over a control", (t) => {
+        const scroll = t.mock.method(view, "scrollEditorToOffset", () => {});
+        const control = document.createElement("button");
+        globalThis.attachToDOM(control);
+        control.addEventListener("mouseup", (event) => event.stopPropagation(), { once: true });
+        mouse(view.visibleArea, "mousedown", button, mask, 15);
+        mouse(document.body, "mouseup", 2, mask, 15);
+        assert.ok(view.dragSubscription);
+        mouse(document.body, "mousemove", 0, mask, 35);
+        assert.equal(scroll.mock.callCount(), 1);
+        mouse(control, "mouseup", button, 0, 45);
+        assert.ok(!view.dragSubscription);
+        assert.equal(scroll.mock.callCount(), 2);
+        const offsets = scroll.mock.calls.map((call) => call.arguments[0]);
+        assert.equal(offsets[1] - offsets[0], 10);
+        mouse(document.body, "mousemove", 0, mask, 65);
+        assert.equal(scroll.mock.callCount(), 2);
+      });
+    }
+    it("retires the gesture on window blur and when hiding a retained tab", async (t) => {
+      const scroll = t.mock.method(view, "scrollEditorToOffset", () => {});
+      mouse(view.visibleArea, "mousedown", 0, 1, 15);
+      view.visibleArea.dispatchEvent(new FocusEvent("blur"));
+      assert.ok(view.dragSubscription);
+      window.dispatchEvent(new FocusEvent("blur"));
+      assert.ok(!view.dragSubscription);
+      mouse(view.visibleArea, "mousedown", 0, 1, 15);
+      const pane = lumine.workspace.paneForItem(editor);
+      const other = lumine.workspace.buildTextEditor();
+      t.after(() => other.destroy());
+      pane.activateItem(other, { activatePane: true });
+      await conditionPromise(() => !editor.getElement().isVisible());
+      assert.ok(!view.dragSubscription);
+      mouse(document.body, "mousemove", 0, 1, 65);
+      assert.equal(scroll.mock.callCount(), 0);
+    });
+    it("keeps the original touch when a second finger moves or lifts", (t) => {
+      const scroll = t.mock.method(view, "scrollEditorToOffset", () => {});
+      touch(view.visibleArea, "touchstart", [[4, 10]]);
+      touch(view.visibleArea, "touchstart", [[5, 80]]);
+      touch(document.body, "touchmove", [[5, 90]]);
+      mouse(document.body, "mousemove", 0, 1, 25);
+      assert.equal(scroll.mock.callCount(), 0);
+      touch(document.body, "touchend", [[5, 95]]);
+      assert.ok(view.dragSubscription);
+      touch(document.body, "touchmove", [[4, 25]]);
+      assert.equal(scroll.mock.callCount(), 1);
+      touch(document.body, "touchcancel", [[4, 40]]);
+      assert.ok(!view.dragSubscription);
+      assert.equal(scroll.mock.callCount(), 1);
+    });
+    it("reports a finite ratio for a document that fits", (t) => {
+      t.mock.method(model, "getMaxScrollTop", () => 0);
+      t.mock.method(model, "getScrollTop", () => 0);
+      assert.equal(model.getScrollRatio(), 0);
+    });
+    it("does not start dragging a map retired by the initial middle click", (t) => {
+      t.mock.method(view, "canvasMiddleMousePressed", () => view.destroy());
+      const measure = t.mock.method(view.visibleArea, "getBoundingClientRect");
+      view.canvasPressed({ y: 30, isMiddleMouse: true });
+      assert.equal(measure.mock.callCount(), 0);
+      assert.ok(!view.dragSubscription);
+    });
+
+    it("does not scroll a zero-length track or pass through a nonfinite offset", (t) => {
+      t.mock.method(model, "getVisibleHeight", () => 120);
+      t.mock.method(model, "getTextEditorScaledHeight", () => 120);
+      const scroll = t.mock.method(model, "setTextEditorScrollTop", () => {});
+      view.scrollEditorToOffset(0);
+      view.scrollEditorToOffset(125);
+      view.scrollEditorToOffset(NaN);
+      assert.equal(scroll.mock.callCount(), 0);
+    });
+  });
+
   it("ends native body drag listeners when the view is destroyed mid gesture", (t) => {
     view.visibleArea.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, button: 0, clientY: 10 }),
