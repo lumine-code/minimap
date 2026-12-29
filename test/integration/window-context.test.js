@@ -87,6 +87,22 @@ describe("minimap in editor windows", () => {
     assert.ok(drag.mock.callCount() > 0);
     extra.getDocument().body.dispatchEvent(new nativeWindow.MouseEvent("mouseup"));
     assert.equal(view.dragSubscription, null);
+    const wheels = [];
+    const record = (event) => wheels.push(event);
+    editor.getElement().addEventListener("wheel", record);
+    view.getFrontCanvas().dispatchEvent(
+      new nativeWindow.WheelEvent("wheel", {
+        view: nativeWindow,
+        bubbles: true,
+        cancelable: true,
+        deltaY: 10,
+      }),
+    );
+    editor.getElement().removeEventListener("wheel", record);
+    assert.equal(wheels.length, 1);
+    assert.ok(wheels[0].target === editor.getElement());
+    assert.ok(wheels[0] instanceof nativeWindow.WheelEvent);
+    assert.ok(wheels[0].view === nativeWindow);
     await lumine.workspace.attachWindow(extra);
     assert.equal(view.ownerDocument, document);
     assert.equal(view.attached, true);
