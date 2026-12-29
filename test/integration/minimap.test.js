@@ -106,6 +106,101 @@ describe("minimap", () => {
       assert.equal(minimap.isDestroyed(), true);
     });
 
+    it("restores highlighting without repainting unchanged canvas rows on tab return", async (t) => {
+      const pane = lumine.workspace.paneForItem(editor);
+      lumine.config.set("minimap.displayCodeHighlights", true);
+      await settle();
+      minimapElement.forceUpdateNow();
+      const requests = t.mock.method(editor, "requestHighlightingForScreenRows");
+      const reads = t.mock.method(editor, "tokensForScreenRow");
+      const first = minimapElement.offscreenFirstRow;
+      const last = minimapElement.offscreenLastRow;
+      const other = await lumine.workspace.open();
+      await waitForPaint(() => !minimapElement.layoutVisible, "the first minimap to hide");
+      globalThis.assertCalledWith(requests, minimapElement, 0, 0);
+      for (let i = 0; i < 2; i++) {
+        requests.mock.resetCalls();
+        reads.mock.resetCalls();
+        minimapElement.drawLines.mock.resetCalls();
+        pane.activateItem(editor);
+        await waitForPaint(() => minimapElement.layoutVisible, "the minimap to return");
+        await settle();
+        assert.ok(
+          requests.mock.calls.some(
+            ({ arguments: args }) =>
+              args[0] === minimapElement &&
+              args[1] === first &&
+              args[2] === last &&
+              Number.isFinite(args[3]?.maxColumns),
+          ),
+        );
+        assert.equal(minimapElement.drawLines.mock.callCount(), 0);
+        assert.equal(reads.mock.callCount(), 0);
+        pane.activateItem(other);
+        await waitForPaint(() => !minimapElement.layoutVisible, "the minimap to hide again");
+      }
+    });
+
+    it("reconciles an editor height published after the canvas has already resized", async (t) => {
+      editor.setText("text\n".repeat(2400));
+      await settle();
+      const height = editorElement.getHeight();
+      assert.ok(height > 0);
+      const read = t.mock.method(editorElement, "getHeight", () => height / 2);
+      minimapElement.forceUpdateNow();
+      const indicator = () => parseFloat(minimapElement.visibleArea.style.height);
+      const previous = indicator();
+      read.mock.restore();
+      const expected = Math.round(minimap.measureViewport().visibleAreaHeight);
+      assert.ok(previous < expected);
+      const update = t.mock.method(minimapElement, "update");
+      const publish = () =>
+        editorElement.emitter.emit("did-change-scroll-geometry", { verticalTrackSize: height });
+      publish();
+      assert.equal(indicator(), expected);
+      assert.equal(update.mock.callCount(), 1);
+      publish();
+      assert.equal(update.mock.callCount(), 1);
+    });
+
+    it("keeps the visible area aligned after splitting and closing a lower pane", async () => {
+      editor.setText("text\n".repeat(2400));
+      const pane = lumine.workspace.paneForItem(editor);
+      await settle();
+      editorElement.setScrollTop(Math.round(editorElement.getMaxScrollTop() * 0.49));
+      await settle();
+      const indicator = () => parseFloat(minimapElement.visibleArea.style.height);
+      const original = indicator();
+      const bottom = pane.splitDown();
+      try {
+        await settle();
+        assert.ok(indicator() < original);
+        assert.equal(indicator(), Math.round(minimap.measureViewport().visibleAreaHeight));
+      } finally {
+        bottom.destroy();
+      }
+      await settle();
+      assert.equal(indicator(), original);
+      assert.equal(indicator(), Math.round(minimap.measureViewport().visibleAreaHeight));
+    });
+
+    it("keeps an independently scrolled minimap at the same rows on tab return", async () => {
+      const pane = lumine.workspace.paneForItem(editor);
+      editor.setText("text\n".repeat(1200));
+      lumine.config.set("minimap.independentMinimapScroll", true);
+      await settle();
+      minimap.setScrollTop(1200);
+      await settle();
+      const first = minimapElement.offscreenFirstRow;
+      assert.ok(first > 0);
+      await lumine.workspace.open();
+      await waitForPaint(() => !minimapElement.layoutVisible, "the independent map to hide");
+      pane.activateItem(editor);
+      await waitForPaint(() => minimapElement.layoutVisible, "the independent map to return");
+      assert.equal(minimap.getScrollTop(), 1200);
+      assert.equal(minimapElement.offscreenFirstRow, first);
+    });
+
     it("releases hidden highlighting and displays the edited text on the first same-size reveal", async (t) => {
       const pane = lumine.workspace.paneForItem(editor);
       const requests = t.mock.method(editor, "requestHighlightingForScreenRows");
