@@ -163,6 +163,45 @@ describe("minimap", () => {
       assert.equal(update.mock.callCount(), 1);
     });
 
+    it("does not read or paint the intermediate box during a connected pane move", async (t) => {
+      await settle();
+      const read = t.mock.getter(minimapElement, "clientWidth");
+      const update = t.mock.method(minimapElement, "update");
+      minimapElement.connectedMoveCallback();
+      assert.equal(read.mock.callCount(), 0);
+      assert.equal(update.mock.callCount(), 0);
+      await settle();
+      assert.ok(update.mock.callCount() > 0);
+      assert.equal(
+        parseFloat(minimapElement.visibleArea.style.height),
+        Math.round(minimap.measureViewport().visibleAreaHeight),
+      );
+    });
+
+    it("draws once when editor geometry arrives before the canvas resize notification", async (t) => {
+      editor.setText("text\n".repeat(2400));
+      await settle();
+      const height = editorElement.getHeight();
+      const canvasHeight = minimapElement.clientHeight;
+      assert.ok(height > 0 && canvasHeight > 0);
+      const editorRead = t.mock.method(editorElement, "getHeight", () => height / 2);
+      const mapRead = t.mock.getter(minimapElement, "clientHeight", () =>
+        Math.floor(canvasHeight / 2),
+      );
+      minimapElement.measureHeightAndWidth(false, true);
+      editorRead.mock.restore();
+      mapRead.mock.restore();
+      const update = t.mock.method(minimapElement, "update");
+      editorElement.emitter.emit("did-change-scroll-geometry", { verticalTrackSize: height });
+      minimapElement.measureHeightAndWidth(false, false);
+      assert.equal(update.mock.callCount(), 1);
+      assert.equal(minimapElement.height, canvasHeight);
+      assert.equal(
+        parseFloat(minimapElement.visibleArea.style.height),
+        Math.round(minimap.measureViewport().visibleAreaHeight),
+      );
+    });
+
     it("keeps the visible area aligned after splitting and closing a lower pane", async () => {
       editor.setText("text\n".repeat(2400));
       const pane = lumine.workspace.paneForItem(editor);
