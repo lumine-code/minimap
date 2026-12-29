@@ -1041,6 +1041,19 @@ describe("minimap", () => {
       assert.equal(readEditorColor(), "rgb(65, 43, 21)");
     });
 
+    it("repaints changed markers without discarding verified token colors", async (t) => {
+      t.mock.method(minimapElement, "markerStylesChanged", () => true);
+      const invalidate = t.mock.method(styleReader, "invalidateDOMStylesCache");
+      const color = readEditorColor();
+      addStyleSheet("lumine-text-editor .unrelated-to-syntax {color: rgb(7, 8, 9);}");
+      await null;
+      assert.equal(minimapElement.forceUpdateNow.mock.callCount(), 1);
+      assert.equal(invalidate.mock.callCount(), 0);
+      const compute = t.mock.method(styleReader, "computeStyleFromDom");
+      assert.equal(readEditorColor(), color);
+      assert.equal(compute.mock.callCount(), 0);
+    });
+
     it("leaves the minimaps alone when the new styles move none of its colors", async () => {
       // These subscriptions fire for every stylesheet attached anywhere in the window.
       addStyleSheet("lumine-text-editor .some-other-package { color: rgb(12, 34, 56); }");

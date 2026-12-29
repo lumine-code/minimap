@@ -38,6 +38,23 @@ describe("Minimap runtime lifetime audit", () => {
     editor.destroy();
     lumine.config.unset("minimap.autoToggle");
   });
+  it("releases the last style probe with its editor and on deactivation", async () => {
+    const { styleReader } = require("../../lib/style-reader");
+    const target = model.getTextEditorElement();
+    styleReader.retrieveStyleFromDom([".editor"], "color", target, false);
+    const node = styleReader.dummyNode;
+    assert.ok(node.parentNode === target);
+    model.destroy();
+    assert.ok(!node.isConnected);
+    assert.ok(!styleReader.targetNode);
+    assert.ok(!styleReader.cachesByTarget.has(target));
+    styleReader.retrieveStyleFromDom([".editor"], "color", target, false);
+    const last = styleReader.dummyNode;
+    await lumine.packages.deactivatePackage("minimap");
+    assert.ok(!last.isConnected);
+    assert.ok(!styleReader.targetNode);
+    assert.equal(styleReader.cachedTargets.size, 0);
+  });
   function service() {
     const registry = new Registry();
     registries.push(registry);
